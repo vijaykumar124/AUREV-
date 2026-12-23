@@ -3,7 +3,10 @@ import {Await, Link, useLoaderData} from 'react-router';
 import type {Route} from './+types/_index';
 import type {RecommendedProductsQuery} from 'storefrontapi.generated';
 import {FlowNarrativeLine} from '~/components/FlowNarrativeLine';
-import {KineticCenterpiece} from '~/components/KineticCenterpiece';
+import {
+  KineticCenterpiece,
+  type MascotMood,
+} from '~/components/KineticCenterpiece';
 import {ProductFinderMatrix} from '~/components/ProductFinderMatrix';
 import {DIVERSE_THEME_COLORS} from '~/lib/aureveTheme';
 
@@ -76,6 +79,8 @@ const ECOSYSTEM_PILLS = [
 export default function Homepage() {
   const data = useLoaderData<typeof loader>();
   const [colorIdx, setColorIdx] = useState(1); // #0f2350 deep navy initial SSR match
+  const [mood, setMood] = useState<MascotMood>('dance');
+  const [spinToken, setSpinToken] = useState(0);
   const [ripples, setRipples] = useState<RippleWave[]>([]);
   const [shoutText, setShoutText] = useState<string | null>(null);
   const [heroScrollProgress, setHeroScrollProgress] = useState(0);
@@ -113,21 +118,77 @@ export default function Homepage() {
     };
   }, []);
 
-  const handleShiftColor = (originX: number, originY: number) => {
-    const nextIdx = (colorIdx + 1) % DIVERSE_THEME_COLORS.length;
+  const triggerRippleAndShout = (
+    originX: number,
+    originY: number,
+    text: string,
+    advanceColor = true,
+  ) => {
+    const nextIdx = advanceColor
+      ? (colorIdx + 1) % DIVERSE_THEME_COLORS.length
+      : colorIdx;
     const nextColor = DIVERSE_THEME_COLORS[nextIdx];
     const id = ++rippleIdRef.current;
 
-    setColorIdx(nextIdx);
-    setRipples((prev) => [...prev.slice(-3), {id, x: originX, y: originY, color: nextColor}]);
-    setShoutText(nextIdx % 2 === 0 ? 'WHAAAAT!?' : 'DROP SHIFT!');
+    if (advanceColor) setColorIdx(nextIdx);
+    setRipples((prev) => [
+      ...prev.slice(-3),
+      {id, x: originX, y: originY, color: nextColor},
+    ]);
+    setShoutText(text);
 
     window.setTimeout(() => {
       setRipples((prev) => prev.filter((item) => item.id !== id));
     }, 760);
     window.setTimeout(() => {
       setShoutText(null);
-    }, 760);
+    }, 820);
+  };
+
+  const handleMascotTap = (originX: number, originY: number) => {
+    const nextMood: MascotMood =
+      mood === 'dance' ? 'love' : mood === 'love' ? 'naughty' : 'dance';
+    setMood(nextMood);
+    if (nextMood === 'dance') {
+      setSpinToken((t) => t + 1);
+      triggerRippleAndShout(originX, originY, 'WEEE! 360°');
+    } else if (nextMood === 'love') {
+      triggerRippleAndShout(originX, originY, 'LOVE U! ♥');
+    } else {
+      triggerRippleAndShout(originX, originY, 'HEHE~ BLEH!');
+    }
+  };
+
+  const handleFastSwipe = (originX: number, originY: number) => {
+    triggerRippleAndShout(
+      originX,
+      originY,
+      colorIdx % 2 === 0 ? 'WHAAAAT!?' : 'DROP SHIFT!',
+    );
+  };
+
+  const handleSelectMood = (
+    target: MascotMood | 'spin',
+    e: React.MouseEvent<HTMLButtonElement>,
+  ) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ox = rect.left + rect.width / 2;
+    const oy = rect.top + rect.height / 2;
+
+    if (target === 'spin') {
+      setSpinToken((t) => t + 1);
+      triggerRippleAndShout(ox, oy, 'SPIN 360°!');
+      return;
+    }
+
+    setMood(target);
+    if (target === 'love') {
+      triggerRippleAndShout(ox, oy, 'LOVE MODE ♥');
+    } else if (target === 'naughty') {
+      triggerRippleAndShout(ox, oy, 'NAUGHTY! :P');
+    } else {
+      triggerRippleAndShout(ox, oy, 'GROOVE!', false);
+    }
   };
 
   const activeThemeColor = DIVERSE_THEME_COLORS[colorIdx];
@@ -166,12 +227,41 @@ export default function Homepage() {
           accentColor={activeThemeColor}
           scrollProgress={heroScrollProgress}
           visible={centerpieceVisible}
-          onShiftColor={handleShiftColor}
+          mood={mood}
+          spinToken={spinToken}
+          onMascotTap={handleMascotTap}
+          onFastSwipe={handleFastSwipe}
         />
 
-        <div className="shaky-hero-hint">
-          <span>Swipe or tap figure ·</span>
-          <span className="text-[#00f0ff] font-mono">{activeThemeColor}</span>
+        <div className="shaky-hero-hint" role="group" aria-label="Mascot mood controls">
+          <button
+            type="button"
+            className={`shaky-mood-btn ${mood === 'dance' ? 'is-active' : ''}`}
+            onClick={(e) => handleSelectMood('dance', e)}
+          >
+            Dance
+          </button>
+          <button
+            type="button"
+            className="shaky-mood-btn"
+            onClick={(e) => handleSelectMood('spin', e)}
+          >
+            360° Spin
+          </button>
+          <button
+            type="button"
+            className={`shaky-mood-btn ${mood === 'love' ? 'is-love-active' : ''}`}
+            onClick={(e) => handleSelectMood('love', e)}
+          >
+            Love ♥
+          </button>
+          <button
+            type="button"
+            className={`shaky-mood-btn ${mood === 'naughty' ? 'is-naughty-active' : ''}`}
+            onClick={(e) => handleSelectMood('naughty', e)}
+          >
+            Naughty :P
+          </button>
         </div>
 
         {/* Scroll-Driven Narrative Blocks */}

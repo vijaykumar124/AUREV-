@@ -1,35 +1,89 @@
-import {useEffect, useRef, useState} from 'react';
+import {type CSSProperties, useCallback, useEffect, useRef, useState} from 'react';
 import mascotArmL from '~/assets/mascot-arm-l.png';
 import mascotArmR from '~/assets/mascot-arm-r.png';
 import mascotFaceBlink from '~/assets/mascot-face-blink.png';
+import mascotFaceLove from '~/assets/mascot-face-love.png';
+import mascotFaceNaughty from '~/assets/mascot-face-naughty.png';
 import mascotFaceTurn from '~/assets/mascot-face-turn.png';
 import mascotLegL from '~/assets/mascot-leg-l.png';
 import mascotLegR from '~/assets/mascot-leg-r.png';
 import mascotTorso from '~/assets/mascot-torso.png';
 
+export type MascotMood = 'dance' | 'love' | 'naughty';
+
+interface FloatingParticle {
+  id: number;
+  kind: 'heart' | 'spark' | 'wink';
+  leftPct: number;
+  topPct: number;
+  driftPx: number;
+  color: string;
+  size: number;
+}
+
 interface KineticCenterpieceProps {
   accentColor: string;
   scrollProgress: number;
   visible: boolean;
-  onShiftColor: (originX: number, originY: number) => void;
+  mood: MascotMood;
+  spinToken: number;
+  onMascotTap: (originX: number, originY: number) => void;
+  onFastSwipe: (originX: number, originY: number) => void;
 }
 
+const PARTICLE_COLORS = ['#ff4791', '#ff8fdd', '#ffe600', '#00f0ff', '#ffffff'];
+
 /**
- * Fixed 60fps articulated plush mascot centerpiece with waving arms, kicking legs,
- * natural eye blinks, synced floor reflection, scroll scaling, and cursor-fling physics.
+ * Fixed 60fps articulated plush mascot centerpiece supporting dance groove,
+ * 360° spin twirls, Love mode (heart eyes + floating heart showers),
+ * Cute Naughty mode (wink + tongue-out wiggle), and cursor-fling physics.
  */
 export function KineticCenterpiece({
   accentColor,
   scrollProgress,
   visible,
-  onShiftColor,
+  mood,
+  spinToken,
+  onMascotTap,
+  onFastSwipe,
 }: KineticCenterpieceProps) {
   const [isTurned, setIsTurned] = useState(false);
+  const [isSpinning, setIsSpinning] = useState(false);
+  const [isHoverLove, setIsHoverLove] = useState(false);
   const [isBlinking, setIsBlinking] = useState(false);
   const [flingOffset, setFlingOffset] = useState(0);
+  const [particles, setParticles] = useState<FloatingParticle[]>([]);
+
   const lastMouseRef = useRef<{x: number; time: number}>({x: 0, time: 0});
   const cooldownRef = useRef(0);
+  const particleIdRef = useRef(0);
 
+  const spawnParticles = useCallback(
+    (kind: FloatingParticle['kind'], count: number) => {
+      const batch: FloatingParticle[] = [];
+      for (let i = 0; i < count; i++) {
+        const id = ++particleIdRef.current;
+        const spread = ((id % 7) - 3) * 18;
+        batch.push({
+          id,
+          kind,
+          leftPct: 24 + ((id * 17) % 52),
+          topPct: 22 + ((id * 13) % 36),
+          driftPx: spread,
+          color: PARTICLE_COLORS[id % PARTICLE_COLORS.length],
+          size: 16 + (id % 4) * 5,
+        });
+      }
+      setParticles((prev) => [...prev.slice(-14), ...batch]);
+      window.setTimeout(() => {
+        const ids = new Set(batch.map((b) => b.id));
+        setParticles((prev) => prev.filter((p) => !ids.has(p.id)));
+      }, 1400);
+    },
+    [],
+  );
+
+  // Periodic natural eye blinks
   useEffect(() => {
     const prefersReduced =
       typeof window !== 'undefined' &&
@@ -48,6 +102,53 @@ export function KineticCenterpiece({
     };
   }, []);
 
+  // Periodic automatic 360° twirl & ambient particles based on active mood
+  useEffect(() => {
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) return;
+
+    const timer = window.setInterval(() => {
+      if (mood === 'love' || isHoverLove) {
+        spawnParticles('heart', 3);
+      } else if (mood === 'naughty') {
+        spawnParticles('wink', 2);
+      } else {
+        // Surprise joyful 360° spin every ~7.5s in normal dance mode
+        setIsSpinning(true);
+        spawnParticles('spark', 4);
+        window.setTimeout(() => setIsSpinning(false), 900);
+      }
+    }, mood === 'love' ? 950 : mood === 'naughty' ? 1400 : 7500);
+
+    return () => window.clearInterval(timer);
+  }, [mood, isHoverLove, spawnParticles]);
+
+  // Replay 360° spin whenever Spin button / token triggers
+  useEffect(() => {
+    if (spinToken === 0) return;
+    setIsSpinning(false);
+    const raf = requestAnimationFrame(() => {
+      setIsSpinning(true);
+      spawnParticles('spark', 7);
+    });
+    const t = window.setTimeout(() => setIsSpinning(false), 900);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(t);
+    };
+  }, [spinToken, spawnParticles]);
+
+  // Burst hearts or cheeky sparks when mood changes
+  useEffect(() => {
+    if (mood === 'love') {
+      spawnParticles('heart', 6);
+    } else if (mood === 'naughty') {
+      spawnParticles('wink', 5);
+    }
+  }, [mood, spawnParticles]);
+
   const triggerFling = (
     clientX: number,
     clientY: number,
@@ -58,15 +159,16 @@ export function KineticCenterpiece({
     cooldownRef.current = now;
 
     setIsTurned(true);
+    setIsSpinning(true);
     setFlingOffset(direction * 42);
-    onShiftColor(clientX, clientY);
+    spawnParticles('spark', 6);
+    onFastSwipe(clientX, clientY);
 
-    window.setTimeout(() => {
-      setFlingOffset(0);
-    }, 240);
+    window.setTimeout(() => setFlingOffset(0), 260);
     window.setTimeout(() => {
       setIsTurned(false);
-    }, 520);
+      setIsSpinning(false);
+    }, 880);
   };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -81,9 +183,18 @@ export function KineticCenterpiece({
     lastMouseRef.current = {x: e.clientX, time: now};
   };
 
+  const activeMood: MascotMood =
+    isHoverLove && mood === 'dance' ? 'love' : mood;
   const scale = 1 - Math.min(1, Math.max(0, scrollProgress)) * 0.364;
   const reflectionOpacity =
     scrollProgress >= 0.75 ? 0 : 0.34 * (1 - scrollProgress / 0.75);
+
+  const glowColor =
+    activeMood === 'love'
+      ? '#ff4791'
+      : activeMood === 'naughty'
+        ? '#ffe600'
+        : accentColor;
 
   return (
     <div
@@ -96,14 +207,23 @@ export function KineticCenterpiece({
       <div
         role="button"
         tabIndex={0}
-        aria-label="Tap cute AUREVÉ mascot to shift frequency color"
+        aria-label="Tap cute AUREVÉ mascot to trigger spin, love, or naughty expression"
         className="shaky-centerpiece-interactive"
+        onMouseEnter={() => {
+          setIsHoverLove(true);
+          spawnParticles('heart', 4);
+        }}
+        onMouseLeave={() => setIsHoverLove(false)}
         onMouseMove={handleMouseMove}
-        onClick={(e) => triggerFling(e.clientX, e.clientY, 1)}
+        onClick={(e) => {
+          spawnParticles(activeMood === 'naughty' ? 'wink' : 'heart', 5);
+          onMascotTap(e.clientX, e.clientY);
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            triggerFling(window.innerWidth / 2, window.innerHeight / 2, 1);
+            spawnParticles('heart', 5);
+            onMascotTap(window.innerWidth / 2, window.innerHeight / 2);
           }
         }}
         style={{
@@ -112,11 +232,37 @@ export function KineticCenterpiece({
       >
         <div
           aria-hidden="true"
-          className="absolute bottom-14 w-56 h-10 rounded-full blur-2xl opacity-45 pointer-events-none"
-          style={{backgroundColor: accentColor}}
+          className="absolute bottom-14 w-60 h-11 rounded-full blur-2xl opacity-55 pointer-events-none transition-colors duration-300"
+          style={{backgroundColor: glowColor}}
         />
+
+        {/* Floating Love Hearts / Stars / Cheeky Sparkles */}
+        {particles.map((p) => (
+          <div
+            key={p.id}
+            aria-hidden="true"
+            className="mascot-float-particle"
+            style={
+              {
+                left: `${p.leftPct}%`,
+                top: `${p.topPct}%`,
+                '--drift': `${p.driftPx}px`,
+                width: `${p.size}px`,
+                height: `${p.size}px`,
+              } as CSSProperties
+            }
+          >
+            <ParticleIcon kind={p.kind} color={p.color} />
+          </div>
+        ))}
+
         <div className="relative w-[92%] aspect-[481/499] drop-shadow-[0_24px_38px_rgba(0,0,0,0.42)]">
-          <MascotRig isTurned={isTurned} isBlinking={isBlinking} />
+          <MascotRig
+            mood={activeMood}
+            isTurned={isTurned}
+            isSpinning={isSpinning}
+            isBlinking={isBlinking}
+          />
         </div>
       </div>
 
@@ -126,7 +272,13 @@ export function KineticCenterpiece({
         style={{opacity: reflectionOpacity}}
       >
         <div className="w-[330px] aspect-[481/499] shrink-0 -mb-[54px]">
-          <MascotRig isTurned={isTurned} isBlinking={isBlinking} decorative />
+          <MascotRig
+            mood={activeMood}
+            isTurned={isTurned}
+            isSpinning={isSpinning}
+            isBlinking={isBlinking}
+            decorative
+          />
         </div>
       </div>
     </div>
@@ -134,16 +286,30 @@ export function KineticCenterpiece({
 }
 
 function MascotRig({
+  mood,
   isTurned,
+  isSpinning,
   isBlinking,
   decorative = false,
 }: {
+  mood: MascotMood;
   isTurned: boolean;
+  isSpinning: boolean;
   isBlinking: boolean;
   decorative?: boolean;
 }) {
+  const modeClass = isSpinning
+    ? 'is-spinning'
+    : isTurned
+      ? 'is-turned'
+      : mood === 'love'
+        ? 'is-love'
+        : mood === 'naughty'
+          ? 'is-naughty'
+          : '';
+
   return (
-    <div className={`mascot-rig-stage ${isTurned ? 'is-turned' : ''}`}>
+    <div className={`mascot-rig-stage ${modeClass}`}>
       <img
         src={mascotLegL}
         alt=""
@@ -170,26 +336,79 @@ function MascotRig({
       />
       <img
         src={mascotTorso}
-        alt={decorative ? '' : 'AUREVÉ dancing plush mascot'}
+        alt={decorative ? '' : 'AUREVÉ interactive plush mascot'}
         draggable={false}
         className="mascot-part"
       />
-      {!isTurned && isBlinking && (
-        <img
-          src={mascotFaceBlink}
-          alt=""
-          draggable={false}
-          className="mascot-part"
-        />
-      )}
-      {isTurned && (
+
+      {isTurned ? (
         <img
           src={mascotFaceTurn}
           alt=""
           draggable={false}
           className="mascot-part"
         />
+      ) : mood === 'love' ? (
+        <img
+          src={mascotFaceLove}
+          alt=""
+          draggable={false}
+          className="mascot-part"
+        />
+      ) : mood === 'naughty' ? (
+        <img
+          src={mascotFaceNaughty}
+          alt=""
+          draggable={false}
+          className="mascot-part"
+        />
+      ) : (
+        isBlinking && (
+          <img
+            src={mascotFaceBlink}
+            alt=""
+            draggable={false}
+            className="mascot-part"
+          />
+        )
       )}
     </div>
+  );
+}
+
+function ParticleIcon({
+  kind,
+  color,
+}: {
+  kind: FloatingParticle['kind'];
+  color: string;
+}) {
+  if (kind === 'heart') {
+    return (
+      <svg viewBox="0 0 24 24" className="w-full h-full drop-shadow">
+        <path
+          d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"
+          fill={color}
+        />
+      </svg>
+    );
+  }
+  if (kind === 'wink') {
+    return (
+      <svg viewBox="0 0 24 24" className="w-full h-full drop-shadow">
+        <path
+          d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4z"
+          fill="#ffe600"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" className="w-full h-full drop-shadow">
+      <path
+        d="M12 1l2.8 7.5L22 11l-7.2 2.5L12 21l-2.8-7.5L2 11l7.2-2.5z"
+        fill={color}
+      />
+    </svg>
   );
 }
