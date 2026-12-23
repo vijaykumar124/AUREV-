@@ -1,6 +1,6 @@
 import {useState} from 'react';
 import {Mascot3DCanvas} from '~/components/Mascot3DCanvas';
-import type {Mascot3DMood} from '~/lib/muse3d';
+import type {Mascot3DMood} from '~/lib/aureveBot3d';
 
 export type MascotMood = Mascot3DMood;
 

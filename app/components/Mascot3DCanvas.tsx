@@ -1,12 +1,10 @@
 import {useEffect, useRef, useState} from 'react';
 import type * as THREE from 'three';
 import {
-  buildMuse3DRig,
-  MUSE_EYE_X,
-  MUSE_EYE_Y,
+  buildAureveBot3DRig,
+  type AureveBot3DRig,
   type Mascot3DMood,
-  type Muse3DRig,
-} from '~/lib/muse3d';
+} from '~/lib/aureveBot3d';
 
 interface Mascot3DCanvasProps {
   accentColor: string;
@@ -29,11 +27,11 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 }
 
 /**
- * Interactive WebGL Three.js 3D Muse plush mascot canvas:
+ * Interactive WebGL Three.js 3D AUREVÉ Toy Bot canvas:
  * - Client-only dynamic import (`await import('three')`) so Oxygen SSR stays untouched
- * - True 360° drag-to-orbit inspection + smooth cursor look tracking
- * - Real 3D scroll turn-around ("ulta" back-view dance showing plush back & wagging tail)
- * - Volumetric 3D Dance, 360° Spin, Love (3D heart eyes), and Naughty (:P tongue) modes
+ * - True 360° drag-to-orbit inspection + smooth cursor eye/visor look tracking
+ * - Real 3D scroll turn-around ("ulta" back-view dance showing twin thruster backpack)
+ * - Clean studio ceramic & glass lighting for Dance, 360° Spin, Love (♥), and Naughty (:P)
  */
 export function Mascot3DCanvas({
   accentColor,
@@ -49,7 +47,6 @@ export function Mascot3DCanvas({
   const [webglReady, setWebglReady] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
-  // Latest reactive props read inside the 60fps animation loop without tearing down WebGL
   const stateRef = useRef({
     accentColor,
     scrollProgress,
@@ -83,7 +80,7 @@ export function Mascot3DCanvas({
     burstQueue: [] as Array<{kind: 'heart' | 'star' | 'spark'; count: number}>,
   });
 
-  // Queue 360° 3D spin when button clicked
+  // Queue 360° 3D turntable spin when triggered
   const prevSpinTokenRef = useRef(spinToken);
   useEffect(() => {
     if (spinToken === prevSpinTokenRef.current) return;
@@ -94,7 +91,7 @@ export function Mascot3DCanvas({
     animRef.current.burstQueue.push({kind: 'spark', count: 7});
   }, [spinToken]);
 
-  // Burst 3D particles when mood switches
+  // Burst 3D particles & bounce on mood change
   const prevMoodRef = useRef<Mascot3DMood>(mood);
   useEffect(() => {
     if (mood === prevMoodRef.current) return;
@@ -110,7 +107,7 @@ export function Mascot3DCanvas({
     }
   }, [mood]);
 
-  // Global mouse parallax & swipe velocity tracking
+  // Global mouse parallax look tracking
   useEffect(() => {
     const onWindowMove = (e: PointerEvent) => {
       const vw = window.innerWidth || 1;
@@ -122,7 +119,6 @@ export function Mascot3DCanvas({
     return () => window.removeEventListener('pointermove', onWindowMove);
   }, []);
 
-  // Main Three.js WebGL lifecycle
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -130,7 +126,7 @@ export function Mascot3DCanvas({
     let disposed = false;
     let rafId = 0;
     let renderer: THREE.WebGLRenderer | null = null;
-    let rig: Muse3DRig | null = null;
+    let rig: AureveBot3DRig | null = null;
     let pmremTarget: THREE.WebGLRenderTarget | null = null;
     let resizeObserver: ResizeObserver | null = null;
 
@@ -139,8 +135,8 @@ export function Mascot3DCanvas({
         const THREE = await import('three');
         if (disposed || !containerRef.current) return;
 
-        const width = Math.max(280, container.clientWidth || 540);
-        const height = Math.max(280, container.clientHeight || 540);
+        const width = Math.max(280, container.clientWidth || 560);
+        const height = Math.max(280, container.clientHeight || 560);
 
         renderer = new THREE.WebGLRenderer({
           alpha: true,
@@ -151,7 +147,7 @@ export function Mascot3DCanvas({
         renderer.setSize(width, height);
         renderer.outputColorSpace = THREE.SRGBColorSpace;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        renderer.toneMappingExposure = 1.08;
+        renderer.toneMappingExposure = 1.06;
         renderer.shadowMap.enabled = true;
         renderer.shadowMap.type = THREE.PCFShadowMap;
         renderer.domElement.style.width = '100%';
@@ -161,44 +157,52 @@ export function Mascot3DCanvas({
 
         const scene = new THREE.Scene();
 
-        // Crisp procedural softbox studio reflection map (no external assets)
+        // Rich Studio Softbox Environment Map for Apple-like Ceramic & OLED Glass Reflections
         const pmrem = new THREE.PMREMGenerator(renderer);
         const envScene = new THREE.Scene();
-        envScene.background = new THREE.Color(0x1f1928);
-        const softBoxMat1 = new THREE.MeshBasicMaterial({color: 0xfff8ee});
-        const softBoxMat2 = new THREE.MeshBasicMaterial({color: 0xd0e8ff});
-        const softBox1 = new THREE.Mesh(
-          new THREE.PlaneGeometry(6, 4),
-          softBoxMat1,
-        );
-        softBox1.position.set(-2.5, 3.8, 3.8);
-        softBox1.lookAt(0, 0, 0);
-        const softBox2 = new THREE.Mesh(
-          new THREE.PlaneGeometry(5, 3.5),
-          softBoxMat2,
-        );
-        softBox2.position.set(3.2, 2.0, -3.2);
-        softBox2.lookAt(0, 0, 0);
-        envScene.add(softBox1, softBox2);
+        envScene.background = new THREE.Color(0x141928);
+
+        const makePanel = (
+          w: number,
+          h: number,
+          color: number,
+          pos: [number, number, number],
+        ) => {
+          const geo = new THREE.PlaneGeometry(w, h);
+          const mat = new THREE.MeshBasicMaterial({color});
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.position.set(...pos);
+          mesh.lookAt(0, 0, 0);
+          envScene.add(mesh);
+          return () => {
+            geo.dispose();
+            mat.dispose();
+          };
+        };
+
+        const cleanupPanels = [
+          makePanel(7, 4, 0xffffff, [-2.8, 4.2, 4.0]),
+          makePanel(4, 6, 0xb8f3ff, [4.2, 1.4, 2.5]),
+          makePanel(4, 6, 0xffd0e6, [-4.0, 1.0, -3.2]),
+          makePanel(6, 3, 0xe8f0ff, [0, 5.2, -1.5]),
+        ];
+
         pmremTarget = pmrem.fromScene(envScene, 0.04);
         scene.environment = pmremTarget.texture;
-        scene.environmentIntensity = 0.45;
-        softBox1.geometry.dispose();
-        softBox2.geometry.dispose();
-        softBoxMat1.dispose();
-        softBoxMat2.dispose();
+        scene.environmentIntensity = 0.65;
+        for (const fn of cleanupPanels) fn();
         pmrem.dispose();
 
         const camera = new THREE.PerspectiveCamera(34, width / height, 0.1, 30);
-        camera.position.set(0, 0.15, 5.15);
-        camera.lookAt(0, 0.14, 0);
+        camera.position.set(0, 0.12, 4.75);
+        camera.lookAt(0, 0.04, 0);
 
-        // 3-Point Plush Studio Lighting + Floor Accent Bounce
-        const hemi = new THREE.HemisphereLight(0xfff9f0, 0x6f557a, 1.35);
+        // Clean Studio 3-Point + Sky/Ground Fill Lighting
+        const hemi = new THREE.HemisphereLight(0xffffff, 0x3b486b, 1.35);
         scene.add(hemi);
 
-        const keyLight = new THREE.DirectionalLight(0xfff7ea, 2.15);
-        keyLight.position.set(-2.4, 3.9, 4.4);
+        const keyLight = new THREE.DirectionalLight(0xffffff, 2.0);
+        keyLight.position.set(-2.5, 4.0, 4.5);
         keyLight.castShadow = true;
         keyLight.shadow.mapSize.set(1024, 1024);
         keyLight.shadow.bias = -0.0005;
@@ -206,23 +210,23 @@ export function Mascot3DCanvas({
         keyLight.shadow.camera.far = 14;
         keyLight.shadow.camera.left = -2;
         keyLight.shadow.camera.right = 2;
-        keyLight.shadow.camera.top = 2.4;
+        keyLight.shadow.camera.top = 2;
         keyLight.shadow.camera.bottom = -2;
         scene.add(keyLight);
 
-        const rimLight = new THREE.DirectionalLight(0xd9edff, 1.45);
-        rimLight.position.set(2.9, 2.4, -3.6);
-        scene.add(rimLight);
+        const rimCyan = new THREE.DirectionalLight(0x8beeff, 1.35);
+        rimCyan.position.set(3.2, 2.2, -3.4);
+        scene.add(rimCyan);
 
-        const fillLight = new THREE.DirectionalLight(0xffdee8, 0.65);
-        fillLight.position.set(2.6, 0.4, 3.2);
-        scene.add(fillLight);
+        const rimPink = new THREE.DirectionalLight(0xff92c8, 1.05);
+        rimPink.position.set(-3.2, 1.8, -3.0);
+        scene.add(rimPink);
 
-        const floorBounce = new THREE.PointLight(0xff4791, 1.5, 9);
-        floorBounce.position.set(0, -1.75, 1.2);
+        const floorBounce = new THREE.PointLight(0x00e5ff, 1.45, 9);
+        floorBounce.position.set(0, -1.7, 1.1);
         scene.add(floorBounce);
 
-        rig = buildMuse3DRig(THREE);
+        rig = buildAureveBot3DRig(THREE);
         scene.add(rig.root);
         setWebglReady(true);
 
@@ -253,6 +257,9 @@ export function Mascot3DCanvas({
         let nextBlinkAt = 2.6;
         let blinkProgress = 0;
         const bounceColor = new THREE.Color();
+        const antennaColorCyan = new THREE.Color(0x00f5ff);
+        const antennaColorPink = new THREE.Color(0xff3d8f);
+        const antennaColorGold = new THREE.Color(0xffe600);
 
         const animate = (now: number) => {
           if (disposed || !renderer || !rig) return;
@@ -270,28 +277,40 @@ export function Mascot3DCanvas({
           } = stateRef.current;
           const anim = animRef.current;
 
-          // Sync underglow tint smoothly with current background frequency or mood
+          const isBackMode = smoothstep(0.1, 0.24, curScroll) > 0.55;
+          const activeMood: Mascot3DMood =
+            hovering && curMood === 'dance' && !isBackMode ? 'love' : curMood;
+
           const tintHex =
-            curMood === 'love'
+            activeMood === 'love'
               ? '#ff4791'
-              : curMood === 'naughty'
+              : activeMood === 'naughty' || isBackMode
                 ? '#ffe600'
                 : curAccent;
           bounceColor.set(tintHex);
           floorBounce.color.lerp(bounceColor, 0.08);
 
-          // Drain queued 3D particle bursts
+          // Antenna orb color shifts cleanly with mood
+          const targetOrbCol =
+            activeMood === 'love'
+              ? antennaColorPink
+              : activeMood === 'naughty' || isBackMode
+                ? antennaColorGold
+                : antennaColorCyan;
+          rig.antennaOrbMat.color.lerp(targetOrbCol, 0.12);
+          rig.antennaOrbMat.emissive.lerp(targetOrbCol, 0.12);
+
           while (anim.burstQueue.length > 0) {
             const b = anim.burstQueue.shift()!;
             rig.spawnBurst(b.kind, b.count);
           }
 
-          // Smooth scroll-driven 180° back turn ("ulta dance")
+          // Smooth scroll-triggered 180° back turn ("ulta dance")
           const backBlend = smoothstep(0.1, 0.24, curScroll);
           const targetScrollYaw = backBlend * Math.PI;
           currentScrollYaw += (targetScrollYaw - currentScrollYaw) * Math.min(1, dt * 8);
 
-          // 360° turntable spin consumption (supports clockwise & counter-clockwise flings)
+          // 360° turntable spin consumption
           if (Math.abs(anim.spinRemaining) > 0.001) {
             const dir = Math.sign(anim.spinRemaining);
             const mag = Math.abs(anim.spinRemaining);
@@ -303,13 +322,12 @@ export function Mascot3DCanvas({
             anim.spinRemaining -= spinStep * dir;
           }
 
-          // Drag orbit inertia + gentle easing back when left idle
+          // Free drag orbit inertia + gentle return when idle
           if (!anim.dragging) {
             anim.dragYaw += anim.dragVelX * dt;
             anim.dragVelX *= Math.pow(0.04, dt);
             anim.idleSinceDrag += dt;
             if (anim.idleSinceDrag > 2.2 && Math.abs(anim.spinRemaining) <= 0.001) {
-              // Keep turns within [-PI, PI] before easing home cleanly
               while (anim.dragYaw > Math.PI) anim.dragYaw -= Math.PI * 2;
               while (anim.dragYaw < -Math.PI) anim.dragYaw += Math.PI * 2;
               anim.dragYaw += (0 - anim.dragYaw) * Math.min(1, dt * 2.2);
@@ -317,64 +335,56 @@ export function Mascot3DCanvas({
             }
           }
 
-          // Mouse parallax (inverted subtly when back-facing so it tracks naturally)
+          // Cursor parallax tracking
           const parallaxSign = backBlend > 0.5 ? -0.45 : 1;
           const targetLookYaw = anim.pointerX * 0.28 * parallaxSign;
           const targetLookPitch = anim.pointerY * 0.16;
           currentLookYaw += (targetLookYaw - currentLookYaw) * Math.min(1, dt * 7);
           currentLookPitch += (targetLookPitch - currentLookPitch) * Math.min(1, dt * 7);
 
-          // Subtle scale shrink on scroll down hero
-          const heroScale = 1 - clamp(curScroll, 0, 1) * 0.22;
+          const heroScale = 1 - clamp(curScroll, 0, 1) * 0.24;
           rig.root.scale.setScalar(heroScale);
           rig.root.rotation.y = currentScrollYaw + anim.dragYaw + currentLookYaw;
           rig.root.rotation.x = anim.dragPitch + currentLookPitch;
 
-          // Expression switching
-          const isBackMode = backBlend > 0.55;
-          const activeMood: Mascot3DMood =
-            hovering && curMood === 'dance' && !isBackMode ? 'love' : curMood;
+          // OLED visor facial expression switching
+          rig.danceEyesGroup.visible = activeMood === 'dance';
+          rig.loveEyesGroup.visible = activeMood === 'love';
+          rig.naughtyGroup.visible = activeMood === 'naughty';
 
-          rig.setFaceBlush(activeMood === 'love');
-          rig.normalEyes.visible = activeMood === 'dance';
-          rig.loveEyes.visible = activeMood === 'love';
-          rig.naughtyFace.visible = activeMood === 'naughty';
-          rig.mouthNormal.visible = activeMood !== 'love';
-          rig.mouthLove.visible = activeMood === 'love';
-
-          // Eye cursor tracking + natural blink
-          const eyeOffX = anim.pointerX * 0.01;
-          const eyeOffY = -anim.pointerY * 0.007;
-          rig.eyeScalePivotL.position.x = -MUSE_EYE_X + eyeOffX;
-          rig.eyeScalePivotR.position.x = MUSE_EYE_X + eyeOffX;
-          rig.eyeScalePivotL.position.y = MUSE_EYE_Y + eyeOffY;
-          rig.eyeScalePivotR.position.y = MUSE_EYE_Y + eyeOffY;
+          // Eye shift inside OLED screen + natural blink
+          const eyeOffX = anim.pointerX * 0.022;
+          const eyeOffY = -anim.pointerY * 0.015;
+          rig.eyePivotL.position.x = -0.138 + eyeOffX;
+          rig.eyePivotR.position.x = 0.138 + eyeOffX;
+          rig.eyePivotL.position.y = 0.285 + eyeOffY;
+          rig.eyePivotR.position.y = 0.285 + eyeOffY;
 
           if (!prefersReduced) {
             nextBlinkAt -= dt;
             if (nextBlinkAt <= 0 && blinkProgress === 0) {
-              blinkProgress = 0.18;
+              blinkProgress = 0.16;
               nextBlinkAt = 2.6 + Math.random() * 2.2;
             }
             let blinkScaleY = 1;
             if (blinkProgress > 0) {
               blinkProgress = Math.max(0, blinkProgress - dt);
-              const phase = Math.sin((blinkProgress / 0.18) * Math.PI);
-              blinkScaleY = 1 - phase * 0.9;
+              const phase = Math.sin((blinkProgress / 0.16) * Math.PI);
+              blinkScaleY = 1 - phase * 0.88;
             }
-            rig.eyeScalePivotL.scale.y = blinkScaleY;
-            rig.eyeScalePivotR.scale.y = blinkScaleY;
+            rig.eyePivotL.scale.y = blinkScaleY;
+            rig.eyePivotR.scale.y = blinkScaleY;
           }
 
-          // Ambient particle emissions per mood
+          // Ambient particle emissions
           ambientTimer += dt;
           const ambientInterval = isBackMode
-            ? 1.15
+            ? 1.1
             : activeMood === 'love'
-              ? 0.7
+              ? 0.68
               : activeMood === 'naughty'
-                ? 1.05
-                : 3.8;
+                ? 1.0
+                : 3.6;
           if (!prefersReduced && ambientTimer >= ambientInterval) {
             ambientTimer = 0;
             if (isBackMode) rig.spawnBurst('star', 2);
@@ -383,17 +393,17 @@ export function Mascot3DCanvas({
             else rig.spawnBurst('spark', 1);
           }
 
-          // Tap/Spin Jump squash-and-stretch impulse
+          // Jump squash & stretch
           let jumpY = 0;
           let jumpSquash = 0;
           if (anim.jumpTimer > 0) {
             anim.jumpTimer = Math.max(0, anim.jumpTimer - dt);
             const p = 1 - anim.jumpTimer / 0.65;
             jumpY = Math.sin(p * Math.PI) * anim.jumpStrength;
-            jumpSquash = Math.sin(p * Math.PI) * 0.12;
+            jumpSquash = Math.sin(p * Math.PI) * 0.1;
           }
 
-          // Articulated 3D Choreography per Mode
+          // Choreography per mood (keeping left C-arm <= -0.06 & right >= +0.06 so zero clipping!)
           const isSpinActive = Math.abs(anim.spinRemaining) > 0.15;
           let posX = 0;
           let posY = 0;
@@ -401,103 +411,96 @@ export function Mascot3DCanvas({
           let tiltX = 0;
           let scaleY = 1 + jumpSquash;
           let scaleXZ = 1 - jumpSquash * 0.5;
-          let armZL = -0.34;
-          let armZR = 0.34;
+          let armZL = -0.14;
+          let armZR = 0.14;
           let armXL = 0;
           let armXR = 0;
           let legXL = 0;
           let legXR = 0;
-          let legZL = -0.04;
-          let legZR = 0.04;
-          let tailY = 0;
-          let tailX = 0;
+          let legZL = -0.02;
+          let legZR = 0.02;
+          let antennaZ = 0;
+          let antennaX = 0;
 
           if (!prefersReduced) {
             if (isSpinActive) {
-              // Arms spread joyfully outward in 360° pirouette
-              armZL = -1.48;
-              armZR = 1.48;
-              armXL = -0.15;
-              armXR = -0.15;
+              armZL = -1.45;
+              armZR = 1.45;
               legXL = 0.24;
               legXR = -0.24;
-              tailY = Math.sin(elapsed * 16) * 0.35;
+              antennaZ = Math.sin(elapsed * 18) * 0.22;
             } else if (isBackMode) {
-              // Scroll-Triggered Back-View ("Ulta") Cheeky Hip-Wiggle & Arm Wave Dance
-              const b = elapsed * 7.8;
+              // Scroll-triggered Back-View ("Ulta") Dance: Arms cheering high + hip wiggle!
+              const b = elapsed * 8.0;
               const s = Math.sin(b);
               const c = Math.cos(b);
               posX = s * 0.14;
               posY = Math.abs(c) * 0.15;
               tiltZ = s * 0.17;
-              tiltX = -0.06 + Math.sin(b * 2) * 0.06;
-              scaleY = 1 + c * 0.045;
-              scaleXZ = 1 - c * 0.025;
-              // Wave both arms cheerfully high in air
-              armZL = -2.32 + Math.sin(elapsed * 9.5) * 0.35;
-              armZR = 2.32 + Math.cos(elapsed * 9.5) * 0.35;
-              armXL = 0.12;
-              armXR = 0.12;
-              // Alternate bouncy back footsteps
-              legXL = Math.max(0, s) * 0.34;
-              legXR = Math.max(0, -s) * 0.34;
-              legZL = -0.1 - Math.max(0, s) * 0.08;
-              legZR = 0.1 + Math.max(0, -s) * 0.08;
-              // Excited rapid tail wag!
-              tailY = Math.sin(elapsed * 15.5) * 0.52;
-              tailX = Math.abs(Math.cos(elapsed * 15.5)) * 0.26;
+              tiltX = -0.05 + Math.sin(b * 2) * 0.05;
+              scaleY = 1 + c * 0.04;
+              scaleXZ = 1 - c * 0.02;
+              armZL = -2.15 + Math.sin(elapsed * 9.5) * 0.32;
+              armZR = 2.15 + Math.cos(elapsed * 9.5) * 0.32;
+              armXL = -0.12;
+              armXR = -0.12;
+              legXL = Math.max(0, s) * 0.36;
+              legXR = Math.max(0, -s) * 0.36;
+              legZL = -0.08 - Math.max(0, s) * 0.08;
+              legZR = 0.08 + Math.max(0, -s) * 0.08;
+              antennaZ = s * 0.24;
             } else if (activeMood === 'love') {
               const t = elapsed * 5.2;
               const s = Math.sin(t);
               posY = Math.abs(s) * 0.11;
               tiltZ = s * 0.1;
               tiltX = 0.04;
-              scaleY = 1 + Math.cos(t * 2) * 0.035;
-              scaleXZ = 1 - Math.cos(t * 2) * 0.018;
-              armZL = -1.15 - Math.sin(t * 2) * 0.2;
-              armZR = 1.15 + Math.sin(t * 2) * 0.2;
-              armXL = -0.42;
-              armXR = -0.42;
+              scaleY = 1 + Math.cos(t * 2) * 0.032;
+              scaleXZ = 1 - Math.cos(t * 2) * 0.016;
+              armZL = -0.95 - Math.sin(t * 2) * 0.18;
+              armZR = 0.95 + Math.sin(t * 2) * 0.18;
+              armXL = -0.35;
+              armXR = -0.35;
               legXL = Math.sin(t) * 0.12;
               legXR = -Math.sin(t) * 0.12;
-              tailY = Math.sin(elapsed * 9) * 0.3;
-              // Pulse 3D heart eyes
-              const hPulse = 1 + Math.sin(elapsed * 8) * 0.12;
-              rig.loveEyes.scale.setScalar(hPulse);
+              const hPulse = 1 + Math.sin(elapsed * 8) * 0.11;
+              rig.loveEyeL.scale.setScalar(hPulse);
+              rig.loveEyeR.scale.setScalar(hPulse);
+              antennaZ = -s * 0.16;
             } else if (activeMood === 'naughty') {
               const t = elapsed * 9.5;
               const s = Math.sin(t);
               posX = s * 0.11;
               posY = Math.abs(Math.cos(t)) * 0.12;
-              tiltZ = s * 0.15;
-              tiltX = 0.07;
-              armZL = -1.52 + s * 0.32;
-              armZR = 0.72 - s * 0.18;
-              armXL = -0.25;
+              tiltZ = s * 0.14;
+              tiltX = 0.06;
+              armZL = -1.25 + s * 0.28;
+              armZR = 0.42 - s * 0.22;
+              armXL = -0.22;
               armXR = 0.18;
-              legXL = Math.max(0, s) * 0.26;
-              legXR = Math.max(0, -s) * 0.26;
-              tailY = Math.sin(elapsed * 12) * 0.4;
-              // Wiggle naughty pink tongue
+              legXL = Math.max(0, s) * 0.28;
+              legXR = Math.max(0, -s) * 0.28;
               rig.tonguePivot.rotation.z = Math.sin(elapsed * 12) * 0.28;
               rig.tonguePivot.rotation.x = 0.15 + Math.sin(elapsed * 8) * 0.12;
+              antennaZ = -s * 0.22;
             } else {
-              // Happy Signature Dance Groove
+              // Signature Dance Groove
               const t = elapsed * 5.6;
               const s = Math.sin(t);
               const bounce = Math.abs(s);
-              posX = s * 0.09;
-              posY = bounce * 0.14;
-              tiltZ = s * 0.085;
-              scaleY = 0.985 + bounce * 0.045;
-              scaleXZ = 1.012 - bounce * 0.022;
-              armZL = -0.52 - Math.max(-0.2, s) * 0.85;
-              armZR = 0.52 + Math.max(-0.2, -s) * 0.85;
-              armXL = Math.cos(t) * 0.28;
-              armXR = -Math.cos(t) * 0.28;
-              legXL = Math.max(0, s) * 0.28;
-              legXR = Math.max(0, -s) * 0.28;
-              tailY = Math.sin(elapsed * 7) * 0.24;
+              posX = s * 0.085;
+              posY = bounce * 0.13;
+              tiltZ = s * 0.08;
+              scaleY = 0.985 + bounce * 0.04;
+              scaleXZ = 1.012 - bounce * 0.02;
+              armZL = -0.35 - Math.max(-0.2, s) * 0.72;
+              armZR = 0.35 + Math.max(-0.2, -s) * 0.72;
+              armXL = Math.cos(t) * 0.24;
+              armXR = -Math.cos(t) * 0.24;
+              legXL = Math.max(0, s) * 0.26;
+              legXR = Math.max(0, -s) * 0.26;
+              antennaZ = -s * 0.14;
+              antennaX = Math.cos(t) * 0.08;
             }
           }
 
@@ -510,12 +513,16 @@ export function Mascot3DCanvas({
           rig.armPivotR.rotation.set(armXR, 0, armZR);
           rig.legPivotL.rotation.set(legXL, 0, legZL);
           rig.legPivotR.rotation.set(legXR, 0, legZR);
-          rig.tailPivot.rotation.set(tailX, tailY, 0);
+          rig.antennaPivot.rotation.set(antennaX, 0, antennaZ);
 
-          // Ground contact shadow dims & shrinks slightly as mascot jumps
+          // Pulse hover sole thruster glow with bounce
+          const boostOpacity = clamp(0.65 + (posY + jumpY) * 0.9, 0.55, 1);
+          rig.thrusterMatL.opacity = boostOpacity;
+          rig.thrusterMatR.opacity = boostOpacity;
+
           const airLift = clamp(posY + jumpY, 0, 0.7);
           const shadowMat = rig.shadowDisc.material as THREE.MeshBasicMaterial;
-          shadowMat.opacity = 0.54 * (1 - airLift * 0.45);
+          shadowMat.opacity = 0.52 * (1 - airLift * 0.45);
           rig.shadowDisc.scale.setScalar(1 - airLift * 0.28);
           rig.shadowDisc.position.x = posX * 0.7;
 
@@ -525,7 +532,7 @@ export function Mascot3DCanvas({
 
         rafId = requestAnimationFrame(animate);
       } catch (err) {
-        console.error('Failed to initialize 3D Muse mascot:', err);
+        console.error('Failed to initialize 3D AUREVÉ bot:', err);
       }
     };
 
@@ -541,17 +548,7 @@ export function Mascot3DCanvas({
     };
   }, []);
 
-  // Pointer drag-to-orbit 360° & tap/fast-swipe handlers
-  const dragSessionRef = useRef<{
-    active: boolean;
-    pointerId: number;
-    startX: number;
-    startY: number;
-    lastX: number;
-    lastY: number;
-    lastT: number;
-    movedPx: number;
-  }>({
+  const dragSessionRef = useRef({
     active: false,
     pointerId: -1,
     startX: 0,
@@ -587,7 +584,6 @@ export function Mascot3DCanvas({
     const now = performance.now();
 
     if (!sess.active || sess.pointerId !== e.pointerId) {
-      // Hover fast-swipe detection (desktop cursor sweep across mascot)
       const dt = now - animRef.current.lastMoveTime;
       const dx = e.clientX - animRef.current.lastClientX;
       if (
@@ -638,7 +634,6 @@ export function Mascot3DCanvas({
     if (cancelled) return;
 
     if (sess.movedPx < 8) {
-      // Short click/tap -> happy bounce + mood cycle
       animRef.current.jumpTimer = 0.55;
       animRef.current.jumpStrength = 0.3;
       callbacksRef.current.onTap(e.clientX, e.clientY);
@@ -651,7 +646,7 @@ export function Mascot3DCanvas({
     <div
       role="button"
       tabIndex={0}
-      aria-label="Drag to rotate 3D AUREVÉ mascot 360 degrees, or click to switch Dance, Love, and Naughty expressions"
+      aria-label="Drag to rotate 3D AUREVÉ Toy Bot 360 degrees, or click to switch Dance, Love, and Naughty expressions"
       className={`muse-3d-stage ${isDragging ? 'is-dragging' : ''} ${webglReady ? 'is-ready' : ''}`}
       onPointerEnter={() => onHoverChange(true)}
       onPointerLeave={() => onHoverChange(false)}
