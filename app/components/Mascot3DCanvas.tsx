@@ -2,6 +2,8 @@ import {useEffect, useRef, useState} from 'react';
 import type * as THREE from 'three';
 import {
   buildMuse3DRig,
+  MUSE_EYE_X,
+  MUSE_EYE_Y,
   type Mascot3DMood,
   type Muse3DRig,
 } from '~/lib/muse3d';
@@ -188,8 +190,8 @@ export function Mascot3DCanvas({
         pmrem.dispose();
 
         const camera = new THREE.PerspectiveCamera(34, width / height, 0.1, 30);
-        camera.position.set(0, 0.16, 5.05);
-        camera.lookAt(0, 0.08, 0);
+        camera.position.set(0, 0.15, 5.15);
+        camera.lookAt(0, 0.14, 0);
 
         // 3-Point Plush Studio Lighting + Floor Accent Bounce
         const hemi = new THREE.HemisphereLight(0xfff9f0, 0x6f557a, 1.35);
@@ -341,12 +343,12 @@ export function Mascot3DCanvas({
           rig.mouthLove.visible = activeMood === 'love';
 
           // Eye cursor tracking + natural blink
-          const eyeOffX = anim.pointerX * 0.012;
-          const eyeOffY = -anim.pointerY * 0.008;
-          rig.eyeScalePivotL.position.x = -0.165 + eyeOffX;
-          rig.eyeScalePivotR.position.x = 0.165 + eyeOffX;
-          rig.eyeScalePivotL.position.y = 0.755 + eyeOffY;
-          rig.eyeScalePivotR.position.y = 0.755 + eyeOffY;
+          const eyeOffX = anim.pointerX * 0.01;
+          const eyeOffY = -anim.pointerY * 0.007;
+          rig.eyeScalePivotL.position.x = -MUSE_EYE_X + eyeOffX;
+          rig.eyeScalePivotR.position.x = MUSE_EYE_X + eyeOffX;
+          rig.eyeScalePivotL.position.y = MUSE_EYE_Y + eyeOffY;
+          rig.eyeScalePivotR.position.y = MUSE_EYE_Y + eyeOffY;
 
           if (!prefersReduced) {
             nextBlinkAt -= dt;
@@ -489,8 +491,8 @@ export function Mascot3DCanvas({
               tiltZ = s * 0.085;
               scaleY = 0.985 + bounce * 0.045;
               scaleXZ = 1.012 - bounce * 0.022;
-              armZL = -0.45 - Math.max(-0.2, s) * 0.95;
-              armZR = 0.45 + Math.max(-0.2, -s) * 0.95;
+              armZL = -0.52 - Math.max(-0.2, s) * 0.85;
+              armZR = 0.52 + Math.max(-0.2, -s) * 0.85;
               armXL = Math.cos(t) * 0.28;
               armXR = -Math.cos(t) * 0.28;
               legXL = Math.max(0, s) * 0.28;

@@ -43,6 +43,12 @@ export interface Particle3DItem {
   baseScale: number;
 }
 
+export const MUSE_EYE_X = 0.142;
+export const MUSE_EYE_Y = 0.845;
+const FACE_CENTER_Y = 0.83;
+const FACE_HALF_W = 0.355;
+const FACE_HALF_H = 0.25;
+
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
@@ -52,33 +58,100 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+interface ProfileSample {
+  y: number;
+  rx: number;
+  rz: number;
+}
+
 /**
- * Evaluates the front Z coordinate on the Muse plush body before hood carve,
- * used so the face pillow and 3D eyes/mouth sit snugly against curvature.
+ * Slim-cute upright Muse silhouette control curve [t from top crown 0 -> pelvis base 1].
+ * Keeps a broad rounded plush hood top, sleek chest, and soft pear belly (max rx = 0.62).
  */
-function evalFrontSurfaceZ(x: number, y: number): number {
-  const h = clamp((y - 0.25) / 1.08, -0.98, 0.98);
-  const sinT = Math.sqrt(Math.max(0.02, 1 - h * h));
-  const bellyT = smoothstep(0.5, -0.45, h);
-  const baseScale = 0.725 + 0.235 * bellyT;
-  const rx = Math.max(0.18, sinT * baseScale);
-  const cosPhi = clamp(x / rx, -0.95, 0.95);
+const BODY_KNOTS: Array<[number, number, number, number]> = [
+  [0.0, 1.28, 0.0, 0.0],
+  [0.035, 1.264, 0.23, 0.2],
+  [0.09, 1.195, 0.41, 0.355],
+  [0.17, 1.035, 0.505, 0.43],
+  [0.27, 0.83, 0.515, 0.435],
+  [0.39, 0.56, 0.512, 0.43],
+  [0.52, 0.28, 0.545, 0.455],
+  [0.66, -0.02, 0.59, 0.49],
+  [0.78, -0.32, 0.62, 0.51],
+  [0.88, -0.54, 0.55, 0.455],
+  [0.96, -0.695, 0.34, 0.28],
+  [1.0, -0.74, 0.0, 0.0],
+];
+
+function catmullRom1D(p0: number, p1: number, p2: number, p3: number, t: number): number {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return (
+    0.5 *
+    (2 * p1 +
+      (-p0 + p2) * t +
+      (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+      (-p0 + 3 * p1 - 3 * p2 + p3) * t3)
+  );
+}
+
+function evalBodyProfileAt(tNormalized: number): ProfileSample {
+  const t = clamp(tNormalized, 0, 1);
+  let seg = BODY_KNOTS.length - 2;
+  for (let i = 0; i < BODY_KNOTS.length - 1; i++) {
+    if (t <= BODY_KNOTS[i + 1][0]) {
+      seg = i;
+      break;
+    }
+  }
+  const k0 = BODY_KNOTS[Math.max(0, seg - 1)];
+  const k1 = BODY_KNOTS[seg];
+  const k2 = BODY_KNOTS[seg + 1];
+  const k3 = BODY_KNOTS[Math.min(BODY_KNOTS.length - 1, seg + 2)];
+
+  const span = Math.max(0.0001, k2[0] - k1[0]);
+  const localT = clamp((t - k1[0]) / span, 0, 1);
+
+  return {
+    y: catmullRom1D(k0[1], k1[1], k2[1], k3[1], localT),
+    rx: Math.max(0, catmullRom1D(k0[2], k1[2], k2[2], k3[2], localT)),
+    rz: Math.max(0, catmullRom1D(k0[3], k1[3], k2[3], k3[3], localT)),
+  };
+}
+
+// Precompute monotonic Y -> Profile lookup so face pillow & eyes match body surface identically
+const Y_LOOKUP: ProfileSample[] = Array.from({length: 161}, (_, idx) =>
+  evalBodyProfileAt(idx / 160),
+);
+
+function evalFrontSurfaceAt(x: number, y: number): number {
+  let closest = Y_LOOKUP[0];
+  let bestDist = Infinity;
+  for (const s of Y_LOOKUP) {
+    const d = Math.abs(s.y - y);
+    if (d < bestDist) {
+      bestDist = d;
+      closest = s;
+    }
+  }
+  const rx = Math.max(0.18, closest.rx);
+  const cosPhi = clamp(x / rx, -0.96, 0.96);
   const sinPhi = Math.sqrt(Math.max(0, 1 - cosPhi * cosPhi));
   const tummy =
-    sinPhi * Math.exp(-Math.pow((h + 0.28) / 0.42, 2));
-  return sinPhi * sinT * baseScale * 0.83 + tummy * 0.08;
+    sinPhi * Math.exp(-Math.pow((y + 0.16) / 0.42, 2)) * 0.045;
+  return sinPhi * closest.rz + tummy;
 }
 
 /**
  * Computes exact Z coordinate on the cream face cushion dome for a facial point.
  */
 export function evalFaceSurfaceZ(fx: number, fy: number): number {
-  const dx = Math.abs(fx) / 0.405;
-  const dy = Math.abs(fy - 0.74) / 0.3;
+  const dx = Math.abs(fx) / FACE_HALF_W;
+  const dy = Math.abs(fy - FACE_CENTER_Y) / FACE_HALF_H;
   const sq = Math.pow(Math.pow(dx, 3.0) + Math.pow(dy, 3.0), 1 / 3.0);
-  const baseZ = evalFrontSurfaceZ(fx, fy);
-  const pillowDome = 0.052 * Math.max(0, 1 - sq * sq * 0.88);
-  return baseZ - 0.065 + pillowDome;
+  const baseZ = evalFrontSurfaceAt(fx, fy);
+  const pillowDome = 0.046 * Math.max(0, 1 - sq * sq * 0.88);
+  return baseZ - 0.056 + pillowDome;
 }
 
 function seededNoise(seed: number): () => number {
@@ -94,7 +167,7 @@ function seededNoise(seed: number): () => number {
  * Builds seamless tiled canvas maps for soft oatmeal-cream plush fur:
  * - albedo map (warm oatmeal fur color + micro strand highlights)
  * - bump map (fluffy directional tuft depth)
- * - shell alpha maps (for lightweight outer fuzz layers around silhouette)
+ * - shell alpha map (for lightweight outer fuzz layers around silhouette)
  */
 function createPlushFurTextures(THREE: ThreeModule) {
   const size = 512;
@@ -120,7 +193,6 @@ function createPlushFurTextures(THREE: ThreeModule) {
   const sCtx = shellCanvas.getContext('2d')!;
   sCtx.clearRect(0, 0, size, size);
 
-  // Seamless wrapping stroke helper
   const drawWrapped = (
     ctx: CanvasRenderingContext2D,
     x: number,
@@ -162,7 +234,6 @@ function createPlushFurTextures(THREE: ThreeModule) {
     }
   };
 
-  // Pass 1: Soft underlying warm coat variation & tuft shading
   for (let i = 0; i < 6500; i++) {
     const x = rand() * size;
     const y = rand() * size;
@@ -184,7 +255,6 @@ function createPlushFurTextures(THREE: ThreeModule) {
     drawWrapped(bCtx, x, y, dx, dy, `rgba(${bVal},${bVal},${bVal},0.55)`, 1.9);
   }
 
-  // Pass 2: Fine fuzzy plush hairs + silhouette fuzz follicle map
   for (let i = 0; i < 9500; i++) {
     const x = rand() * size;
     const y = rand() * size;
@@ -249,7 +319,6 @@ function createFaceBlushTexture(
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  // Warm peach-cream skin base with soft inner rim AO vignette
   const baseGrad = ctx.createRadialGradient(
     size * 0.5,
     size * 0.46,
@@ -264,7 +333,6 @@ function createFaceBlushTexture(
   ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, size, size);
 
-  // Rosy left & right airbrushed cheeks
   const cheekAlpha = intenseLove ? 0.62 : 0.36;
   const cheekRadius = intenseLove ? size * 0.19 : size * 0.16;
   const cheeks = [
@@ -295,9 +363,6 @@ function createFaceBlushTexture(
   return tex;
 }
 
-/**
- * Generates radial contact shadow texture for grounded 3D lighting.
- */
 function createContactShadowTexture(THREE: ThreeModule): THREE.CanvasTexture {
   const size = 256;
   const canvas = document.createElement('canvas');
@@ -318,83 +383,86 @@ function createContactShadowTexture(THREE: ThreeModule): THREE.CanvasTexture {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  return tex;
+  return new THREE.CanvasTexture(canvas);
 }
 
 /**
- * Parametric high-res volumetric pear/hooded-onesie Muse torso + head mesh.
- * Features recessed face pocket and puffy raised fur hood cuff.
+ * Slim-cute upright pear-hooded Muse torso + rounded plush head mesh.
+ * Built directly from BODY_KNOTS spline for exact plush proportions without ballooning.
  */
 function createBodyGeometry(THREE: ThreeModule): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(1, 76, 68);
-  const pos = geo.attributes.position;
-  const uv = geo.attributes.uv;
+  const segU = 76;
+  const segV = 72;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
 
-  for (let i = 0; i < pos.count; i++) {
-    const ux = pos.getX(i);
-    const uy = pos.getY(i);
-    const uz = pos.getZ(i);
+  for (let v = 0; v <= segV; v++) {
+    const tv = v / segV;
+    const {y: baseY, rx, rz} = evalBodyProfileAt(tv);
 
-    const h = clamp(uy, -1, 1);
-    const sinT = Math.sqrt(Math.max(0, 1 - h * h));
-    const phi = Math.atan2(uz, ux);
-    const cosPhi = Math.cos(phi);
-    const sinPhi = Math.sin(phi);
+    for (let u = 0; u <= segU; u++) {
+      const tu = u / segU;
+      const phi = tu * Math.PI * 2;
+      const cosPhi = Math.cos(phi);
+      const sinPhi = Math.sin(phi);
 
-    // Overall pear-hooded onesie profile
-    const bellyT = smoothstep(0.5, -0.45, h);
-    const baseScale = 0.725 + 0.235 * bellyT;
+      let x = cosPhi * rx;
+      let y = baseY;
+      const tummy =
+        Math.max(0, sinPhi) * Math.exp(-Math.pow((baseY + 0.16) / 0.42, 2)) * 0.045;
+      const backCurve =
+        Math.max(0, -sinPhi) *
+        Math.exp(-Math.pow((baseY + 0.36) / 0.34, 2)) *
+        0.04;
+      let z = sinPhi * rz + tummy - backCurve;
 
-    let x = cosPhi * sinT * baseScale;
-    let y = h * 1.08 + 0.25;
-    if (h < -0.78) {
-      // Soft plush underside cushion
-      const bot = smoothstep(-0.78, -1, h);
-      y += bot * 0.09;
-    }
+      // Sculpt recessed squircle face pocket + rolled fur hood lip on front head
+      if (sinPhi > 0.08 && baseY > 0.42) {
+        const dx = Math.abs(x) / FACE_HALF_W;
+        const dy = Math.abs(y - FACE_CENTER_Y) / FACE_HALF_H;
+        const sq = Math.pow(Math.pow(dx, 3.0) + Math.pow(dy, 3.0), 1 / 3.0);
 
-    const tummy = Math.max(0, sinPhi) * Math.exp(-Math.pow((h + 0.28) / 0.42, 2));
-    const backCurve =
-      Math.max(0, -sinPhi) * Math.exp(-Math.pow((h + 0.44) / 0.36, 2));
-    let z = sinPhi * sinT * baseScale * 0.83 + tummy * 0.08 - backCurve * 0.055;
-
-    // Front recessed face pocket + raised plush hood rim
-    if (sinPhi > 0.08) {
-      const dx = Math.abs(x) / 0.395;
-      const dy = Math.abs(y - 0.74) / 0.295;
-      const sq = Math.pow(Math.pow(dx, 3.0) + Math.pow(dy, 3.0), 1 / 3.0);
-
-      if (sq < 1.06) {
-        const carve = smoothstep(1.06, 0.76, sq);
-        z -= carve * 0.115;
-      }
-      if (sq > 0.82 && sq < 1.42) {
-        const rim = Math.exp(-Math.pow((sq - 1.05) / 0.145, 2));
-        z += rim * 0.058;
-        // Slightly plump hood ring radially
-        if (sq > 0.92) {
-          const push = rim * 0.028;
-          x += Math.sign(x) * (dx / (dx + dy + 0.01)) * push;
-          y += Math.sign(y - 0.74) * (dy / (dx + dy + 0.01)) * push;
+        if (sq < 1.06) {
+          const carve = smoothstep(1.06, 0.76, sq);
+          z -= carve * 0.095;
+        }
+        if (sq > 0.82 && sq < 1.4) {
+          const rim = Math.exp(-Math.pow((sq - 1.04) / 0.14, 2));
+          z += rim * 0.048;
+          if (sq > 0.92) {
+            const push = rim * 0.022;
+            x += Math.sign(x) * (dx / (dx + dy + 0.01)) * push;
+            y += Math.sign(y - FACE_CENTER_Y) * (dy / (dx + dy + 0.01)) * push;
+          }
         }
       }
+
+      positions.push(x, y, z);
+      uvs.push(tu, 1 - tv);
     }
-
-    pos.setXYZ(i, x, y, z);
-
-    // Adjust UV scaling for even plush fur density across head and belly
-    uv.setXY(i, (phi + Math.PI) / (2 * Math.PI), (h + 1) * 0.5);
   }
 
+  const rowLen = segU + 1;
+  for (let v = 0; v < segV; v++) {
+    for (let u = 0; u < segU; u++) {
+      const i0 = v * rowLen + u;
+      const i1 = i0 + 1;
+      const i2 = (v + 1) * rowLen + u;
+      const i3 = i2 + 1;
+      indices.push(i0, i2, i1);
+      indices.push(i1, i2, i3);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
 }
 
-/**
- * Clones a mesh geometry and pushes vertices smoothly outward along vertex normals
- * to render translucent plush fuzz shell layers.
- */
 function createFurShellGeometry(
   baseGeo: THREE.BufferGeometry,
   offset: number,
@@ -413,15 +481,11 @@ function createFurShellGeometry(
   return shell;
 }
 
-/**
- * Curved cream squircle face cushion nestled inside the sculpted plush hood cavity.
- */
 function createFaceGeometry(THREE: ThreeModule): THREE.BufferGeometry {
   const radialSegs = 22;
   const angSegs = 68;
-  const rx = 0.408;
-  const ry = 0.305;
-  const cy = 0.74;
+  const rx = FACE_HALF_W + 0.012;
+  const ry = FACE_HALF_H + 0.01;
 
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -433,16 +497,18 @@ function createFaceGeometry(THREE: ThreeModule): THREE.BufferGeometry {
       const th = (a / angSegs) * Math.PI * 2;
       const c = Math.cos(th);
       const s = Math.sin(th);
-      // Superellipse mapping so rim fills rounded squircle hood cleanly
       const sx = Math.sign(c) * Math.pow(Math.abs(c), 0.72);
       const sy = Math.sign(s) * Math.pow(Math.abs(s), 0.72);
 
       const x = sx * rx * rt;
-      const y = cy + sy * ry * rt;
+      const y = FACE_CENTER_Y + sy * ry * rt;
       const z = evalFaceSurfaceZ(x, y);
 
       positions.push(x, y, z);
-      uvs.push(0.5 + (x / (rx * 2)) * 0.94, 0.5 + ((y - cy) / (ry * 2)) * 0.94);
+      uvs.push(
+        0.5 + (x / (rx * 2)) * 0.94,
+        0.5 + ((y - FACE_CENTER_Y) / (ry * 2)) * 0.94,
+      );
     }
   }
 
@@ -467,7 +533,7 @@ function createFaceGeometry(THREE: ThreeModule): THREE.BufferGeometry {
 }
 
 /**
- * Soft plush arm tapering slightly into a rounded mitten paw with subtle inward thumb curve.
+ * Graceful tapered plush arm with subtle elbow drape and tiny mitten thumb paw.
  */
 function createArmGeometry(
   THREE: ThreeModule,
@@ -481,30 +547,27 @@ function createArmGeometry(
     const uy = pos.getY(i);
     const uz = pos.getZ(i);
 
-    // Map uy in [-1, 1] -> t in [0 (shoulder root), 1 (paw tip)]
     const t = clamp((1 - uy) * 0.5, 0, 1);
     const sinT = Math.sqrt(Math.max(0, 1 - uy * uy));
 
-    // Tapering radius profile
     const radius =
       t < 0.25
-        ? 0.162
+        ? 0.138
         : t < 0.72
-          ? 0.162 + (t - 0.25) * 0.015
-          : 0.169 - (t - 0.72) * 0.14;
+          ? 0.138 + (t - 0.25) * 0.012
+          : 0.144 - (t - 0.72) * 0.135;
 
-    const lengthY = -t * 0.68 + 0.08;
-    // Slight thumb puff on inner-front near paw tip
+    const lengthY = -t * 0.72 + 0.07;
     const pawBump =
-      t > 0.68 && t < 0.94 && Math.cos(Math.atan2(uz, ux)) * side < -0.15
-        ? 0.032 * Math.sin(((t - 0.68) / 0.26) * Math.PI)
+      t > 0.7 && t < 0.94 && Math.cos(Math.atan2(uz, ux)) * side < -0.15
+        ? 0.028 * Math.sin(((t - 0.7) / 0.24) * Math.PI)
         : 0;
 
     const x = (ux / Math.max(0.001, sinT)) * sinT * (radius + pawBump);
     const y = lengthY;
     const z =
       (uz / Math.max(0.001, sinT)) * sinT * radius * 0.92 +
-      Math.sin(t * Math.PI * 0.85) * 0.038;
+      Math.sin(t * Math.PI * 0.85) * 0.032;
 
     pos.setXYZ(i, x, y, z);
   }
@@ -514,7 +577,7 @@ function createArmGeometry(
 }
 
 /**
- * Stubby rounded plush leg with flat cushioned paw bottom.
+ * Clean stubby plush leg with flat cushioned paw bottom.
  */
 function createLegGeometry(THREE: ThreeModule): THREE.BufferGeometry {
   const geo = new THREE.SphereGeometry(1, 32, 30);
@@ -527,16 +590,15 @@ function createLegGeometry(THREE: ThreeModule): THREE.BufferGeometry {
 
     const t = clamp((1 - uy) * 0.5, 0, 1);
     const sinT = Math.sqrt(Math.max(0, 1 - uy * uy));
-    const radius = 0.205 - t * 0.032;
+    const radius = 0.172 - t * 0.022;
 
-    let y = -t * 0.44 + 0.08;
-    // Flatten sole gently so feet ground solidly
+    let y = -t * 0.45 + 0.07;
     if (t > 0.86) {
       const f = smoothstep(0.86, 1.0, t);
-      y += f * 0.032;
+      y += f * 0.03;
     }
 
-    const toeForward = t > 0.55 ? smoothstep(0.55, 0.95, t) * 0.045 : 0;
+    const toeForward = t > 0.55 ? smoothstep(0.55, 0.95, t) * 0.04 : 0;
     const x = (ux / Math.max(0.001, sinT)) * sinT * radius;
     const z = (uz / Math.max(0.001, sinT)) * sinT * radius * 1.05 + toeForward;
 
@@ -547,9 +609,6 @@ function createLegGeometry(THREE: ThreeModule): THREE.BufferGeometry {
   return geo;
 }
 
-/**
- * Creates beveled 3D extruded heart mesh (used both for Love eyes and floating particles).
- */
 function createHeartGeometry(
   THREE: ThreeModule,
   scale = 1,
@@ -575,9 +634,6 @@ function createHeartGeometry(
   return geo;
 }
 
-/**
- * Creates beveled 3D 4-point sparkle/star mesh for Naughty and Spin particles.
- */
 function createSparkStarGeometry(THREE: ThreeModule, scale = 1): THREE.BufferGeometry {
   const shape = new THREE.Shape();
   const points = 4;
@@ -607,7 +663,7 @@ function createSparkStarGeometry(THREE: ThreeModule, scale = 1): THREE.BufferGeo
 }
 
 /**
- * Builds the entire interactive 3D volumetric Muse plush rig with fur shell layers,
+ * Builds the slimmed-down true 3D volumetric Muse plush rig with fur shell layers,
  * articulated shoulder/hip joints, wagging back pom-pom tail, and multi-mood 3D faces.
  */
 export function buildMuse3DRig(THREE: ThreeModule): Muse3DRig {
@@ -631,7 +687,7 @@ export function buildMuse3DRig(THREE: ThreeModule): Muse3DRig {
       color: 0xffffff,
       map: albedoMap,
       bumpMap,
-      bumpScale: 0.038,
+      bumpScale: 0.036,
       roughness: 0.92,
       metalness: 0.0,
       sheen: 1.0,
@@ -640,8 +696,7 @@ export function buildMuse3DRig(THREE: ThreeModule): Muse3DRig {
     }),
   );
 
-  // Soft outer fur shell materials creating real fuzzy edges in 3D silhouette
-  const shellOffsets = [0.009, 0.019, 0.03];
+  const shellOffsets = [0.008, 0.017, 0.026];
   const shellMats = shellOffsets.map((_, idx) =>
     track(
       new THREE.MeshStandardMaterial({
@@ -649,7 +704,7 @@ export function buildMuse3DRig(THREE: ThreeModule): Muse3DRig {
         map: shellMap,
         alphaMap: shellMap,
         transparent: true,
-        opacity: [0.54, 0.36, 0.2][idx],
+        opacity: [0.52, 0.34, 0.18][idx],
         alphaTest: 0.14,
         depthWrite: false,
         roughness: 0.96,
@@ -720,7 +775,6 @@ export function buildMuse3DRig(THREE: ThreeModule): Muse3DRig {
   const bodyPivot = new THREE.Group();
   root.add(bodyPivot);
 
-  // Helper to mount opaque plush core + fuzzy silhouette fur shells cleanly
   const createPlushMeshGroup = (
     baseGeo: THREE.BufferGeometry,
     castShadow = true,
@@ -744,10 +798,9 @@ export function buildMuse3DRig(THREE: ThreeModule): Muse3DRig {
     return group;
   };
 
-  // 1. Torso & Hood Body
+  // 1. Slim-Cute Torso & Hood
   const bodyGeo = createBodyGeometry(THREE);
-  const bodyPlush = createPlushMeshGroup(bodyGeo, true, true);
-  bodyPivot.add(bodyPlush);
+  bodyPivot.add(createPlushMeshGroup(bodyGeo, true, true));
 
   // 2. Sculpted Cream Face Cushion + 3D Facial Expressions
   const faceGroup = new THREE.Group();
@@ -757,30 +810,28 @@ export function buildMuse3DRig(THREE: ThreeModule): Muse3DRig {
   faceGroup.add(faceMesh);
   bodyPivot.add(faceGroup);
 
-  const eyeX = 0.165;
-  const eyeY = 0.755;
-  const eyeZ = evalFaceSurfaceZ(eyeX, eyeY);
+  const eyeZ = evalFaceSurfaceZ(MUSE_EYE_X, MUSE_EYE_Y);
 
   // Normal 3D Glossy Button Eyes + Catchlights
   const normalEyes = new THREE.Group();
-  const eyeSphereGeo = track(new THREE.SphereGeometry(0.044, 24, 20));
-  const catchGeo = track(new THREE.SphereGeometry(0.011, 12, 10));
+  const eyeSphereGeo = track(new THREE.SphereGeometry(0.036, 24, 20));
+  const catchGeo = track(new THREE.SphereGeometry(0.0095, 12, 10));
 
   const eyeScalePivotL = new THREE.Group();
-  eyeScalePivotL.position.set(-eyeX, eyeY, eyeZ + 0.004);
+  eyeScalePivotL.position.set(-MUSE_EYE_X, MUSE_EYE_Y, eyeZ + 0.004);
   const eyeL = new THREE.Mesh(eyeSphereGeo, glossyBlackMat);
   eyeL.scale.set(1, 1.06, 0.72);
   const catchL = new THREE.Mesh(catchGeo, catchlightMat);
-  catchL.position.set(-0.013, 0.015, 0.028);
+  catchL.position.set(-0.011, 0.012, 0.023);
   eyeL.add(catchL);
   eyeScalePivotL.add(eyeL);
 
   const eyeScalePivotR = new THREE.Group();
-  eyeScalePivotR.position.set(eyeX, eyeY, eyeZ + 0.004);
+  eyeScalePivotR.position.set(MUSE_EYE_X, MUSE_EYE_Y, eyeZ + 0.004);
   const eyeR = new THREE.Mesh(eyeSphereGeo, glossyBlackMat);
   eyeR.scale.set(1, 1.06, 0.72);
   const catchR = new THREE.Mesh(catchGeo, catchlightMat);
-  catchR.position.set(-0.013, 0.015, 0.028);
+  catchR.position.set(-0.011, 0.012, 0.023);
   eyeR.add(catchR);
   eyeScalePivotR.add(eyeR);
 
@@ -789,58 +840,58 @@ export function buildMuse3DRig(THREE: ThreeModule): Muse3DRig {
 
   // Love Mode: 3D Extruded Glossy Pink Heart Eyes
   const loveEyes = new THREE.Group();
-  const heartEyeGeo = track(createHeartGeometry(THREE, 0.118, 0.25));
+  const heartEyeGeo = track(createHeartGeometry(THREE, 0.095, 0.24));
   const heartEyeL = new THREE.Mesh(heartEyeGeo, lovePinkMat);
-  heartEyeL.position.set(-eyeX, eyeY + 0.004, eyeZ + 0.022);
+  heartEyeL.position.set(-MUSE_EYE_X, MUSE_EYE_Y + 0.003, eyeZ + 0.018);
   heartEyeL.rotation.z = 0.14;
   const heartEyeR = new THREE.Mesh(heartEyeGeo, lovePinkMat);
-  heartEyeR.position.set(eyeX, eyeY + 0.004, eyeZ + 0.022);
+  heartEyeR.position.set(MUSE_EYE_X, MUSE_EYE_Y + 0.003, eyeZ + 0.018);
   heartEyeR.rotation.z = -0.14;
   loveEyes.add(heartEyeL, heartEyeR);
   loveEyes.visible = false;
   faceGroup.add(loveEyes);
 
-  // Naughty Mode: Winking Left Eye + Sly Right Eye + Cheeky Brow + 3D Pink Tongue
+  // Naughty Mode: Winking Left Eye + Sly Right Eye + Brow + 3D Pink Tongue
   const naughtyFace = new THREE.Group();
   const winkCurve = new THREE.QuadraticBezierCurve3(
-    new THREE.Vector3(-0.042, -0.012, 0.014),
-    new THREE.Vector3(0.015, 0.01, 0.022),
-    new THREE.Vector3(-0.042, 0.026, 0.014),
+    new THREE.Vector3(-0.036, -0.011, 0.012),
+    new THREE.Vector3(0.014, 0.008, 0.02),
+    new THREE.Vector3(-0.036, 0.022, 0.012),
   );
-  const winkGeo = track(new THREE.TubeGeometry(winkCurve, 14, 0.011, 10, false));
+  const winkGeo = track(new THREE.TubeGeometry(winkCurve, 14, 0.0095, 10, false));
   const winkMesh = new THREE.Mesh(winkGeo, mouthDarkMat);
-  winkMesh.position.set(-eyeX + 0.01, eyeY, eyeZ + 0.008);
+  winkMesh.position.set(-MUSE_EYE_X + 0.008, MUSE_EYE_Y, eyeZ + 0.007);
   naughtyFace.add(winkMesh);
 
   const slyEye = new THREE.Mesh(eyeSphereGeo, glossyBlackMat);
   slyEye.scale.set(1.06, 0.94, 0.72);
-  slyEye.position.set(eyeX, eyeY - 0.004, eyeZ + 0.005);
+  slyEye.position.set(MUSE_EYE_X, MUSE_EYE_Y - 0.003, eyeZ + 0.004);
   const slyCatch = new THREE.Mesh(catchGeo, catchlightMat);
-  slyCatch.position.set(0.012, 0.012, 0.028);
+  slyCatch.position.set(0.01, 0.01, 0.023);
   slyEye.add(slyCatch);
   naughtyFace.add(slyEye);
 
   const browCurve = new THREE.QuadraticBezierCurve3(
-    new THREE.Vector3(-0.038, 0.012, 0),
-    new THREE.Vector3(0, 0.028, 0.006),
-    new THREE.Vector3(0.038, 0.002, 0),
+    new THREE.Vector3(-0.033, 0.01, 0),
+    new THREE.Vector3(0, 0.024, 0.005),
+    new THREE.Vector3(0.033, 0.002, 0),
   );
-  const browGeo = track(new THREE.TubeGeometry(browCurve, 12, 0.009, 8, false));
+  const browGeo = track(new THREE.TubeGeometry(browCurve, 12, 0.0078, 8, false));
   const browMesh = new THREE.Mesh(browGeo, mouthDarkMat);
   browMesh.position.set(
-    eyeX,
-    eyeY + 0.056,
-    evalFaceSurfaceZ(eyeX, eyeY + 0.056) + 0.01,
+    MUSE_EYE_X,
+    MUSE_EYE_Y + 0.048,
+    evalFaceSurfaceZ(MUSE_EYE_X, MUSE_EYE_Y + 0.048) + 0.009,
   );
   naughtyFace.add(browMesh);
 
   const tonguePivot = new THREE.Group();
-  const mouthCenterZ = evalFaceSurfaceZ(0.018, 0.682);
-  tonguePivot.position.set(0.018, 0.682, mouthCenterZ + 0.012);
-  const tongueGeo = track(new THREE.SphereGeometry(0.031, 18, 16));
+  const mouthCenterZ = evalFaceSurfaceZ(0.016, 0.774);
+  tonguePivot.position.set(0.016, 0.774, mouthCenterZ + 0.01);
+  const tongueGeo = track(new THREE.SphereGeometry(0.026, 18, 16));
   const tongueMesh = new THREE.Mesh(tongueGeo, tongueMat);
   tongueMesh.scale.set(0.88, 1.32, 0.56);
-  tongueMesh.position.set(0, -0.02, 0.014);
+  tongueMesh.position.set(0, -0.018, 0.012);
   tongueMesh.rotation.x = 0.28;
   tonguePivot.add(tongueMesh);
   naughtyFace.add(tonguePivot);
@@ -850,15 +901,15 @@ export function buildMuse3DRig(THREE: ThreeModule): Muse3DRig {
 
   // Mouths: Normal cute curve & Love ":3" double-cat smile
   const mouthPoints = [
-    new THREE.Vector3(-0.05, 0.706, evalFaceSurfaceZ(-0.05, 0.706) + 0.012),
-    new THREE.Vector3(0, 0.684, evalFaceSurfaceZ(0, 0.684) + 0.012),
-    new THREE.Vector3(0.05, 0.706, evalFaceSurfaceZ(0.05, 0.706) + 0.012),
+    new THREE.Vector3(-0.042, 0.795, evalFaceSurfaceZ(-0.042, 0.795) + 0.01),
+    new THREE.Vector3(0, 0.776, evalFaceSurfaceZ(0, 0.776) + 0.01),
+    new THREE.Vector3(0.042, 0.795, evalFaceSurfaceZ(0.042, 0.795) + 0.01),
   ];
   const mouthNormalGeo = track(
     new THREE.TubeGeometry(
       new THREE.CatmullRomCurve3(mouthPoints),
       20,
-      0.0095,
+      0.0082,
       10,
       false,
     ),
@@ -868,62 +919,62 @@ export function buildMuse3DRig(THREE: ThreeModule): Muse3DRig {
 
   const mouthLove = new THREE.Group();
   const catCurveL = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.058, 0.702, evalFaceSurfaceZ(-0.058, 0.702) + 0.012),
-    new THREE.Vector3(-0.028, 0.684, evalFaceSurfaceZ(-0.028, 0.684) + 0.012),
-    new THREE.Vector3(0, 0.701, evalFaceSurfaceZ(0, 0.701) + 0.012),
+    new THREE.Vector3(-0.048, 0.792, evalFaceSurfaceZ(-0.048, 0.792) + 0.01),
+    new THREE.Vector3(-0.023, 0.776, evalFaceSurfaceZ(-0.023, 0.776) + 0.01),
+    new THREE.Vector3(0, 0.79, evalFaceSurfaceZ(0, 0.79) + 0.01),
   ]);
   const catCurveR = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0.701, evalFaceSurfaceZ(0, 0.701) + 0.012),
-    new THREE.Vector3(0.028, 0.684, evalFaceSurfaceZ(0.028, 0.684) + 0.012),
-    new THREE.Vector3(0.058, 0.702, evalFaceSurfaceZ(0.058, 0.702) + 0.012),
+    new THREE.Vector3(0, 0.79, evalFaceSurfaceZ(0, 0.79) + 0.01),
+    new THREE.Vector3(0.023, 0.776, evalFaceSurfaceZ(0.023, 0.776) + 0.01),
+    new THREE.Vector3(0.048, 0.792, evalFaceSurfaceZ(0.048, 0.792) + 0.01),
   ]);
   mouthLove.add(
     new THREE.Mesh(
-      track(new THREE.TubeGeometry(catCurveL, 14, 0.0095, 10, false)),
+      track(new THREE.TubeGeometry(catCurveL, 14, 0.0082, 10, false)),
       mouthDarkMat,
     ),
     new THREE.Mesh(
-      track(new THREE.TubeGeometry(catCurveR, 14, 0.0095, 10, false)),
+      track(new THREE.TubeGeometry(catCurveR, 14, 0.0082, 10, false)),
       mouthDarkMat,
     ),
   );
   mouthLove.visible = false;
   faceGroup.add(mouthLove);
 
-  // 3. Articulated Plush Arms Anchored Deep in Shoulders (Zero Gap!)
+  // 3. Articulated Plush Arms Anchored Cleanly in Slim Shoulders
   const armPivotL = new THREE.Group();
-  armPivotL.position.set(-0.58, 0.27, 0.03);
+  armPivotL.position.set(-0.46, 0.34, 0.02);
   armPivotL.add(createPlushMeshGroup(createArmGeometry(THREE, -1), true, true));
   bodyPivot.add(armPivotL);
 
   const armPivotR = new THREE.Group();
-  armPivotR.position.set(0.58, 0.27, 0.03);
+  armPivotR.position.set(0.46, 0.34, 0.02);
   armPivotR.add(createPlushMeshGroup(createArmGeometry(THREE, 1), true, true));
   bodyPivot.add(armPivotR);
 
-  // 4. Articulated Plush Legs Anchored Deep in Hips
+  // 4. Articulated Plush Legs Anchored Cleanly in Slim Hips
   const legGeo = createLegGeometry(THREE);
   const legPivotL = new THREE.Group();
-  legPivotL.position.set(-0.27, -0.68, 0.02);
+  legPivotL.position.set(-0.215, -0.58, 0.02);
   legPivotL.add(createPlushMeshGroup(legGeo, true, true));
   bodyPivot.add(legPivotL);
 
   const legPivotR = new THREE.Group();
-  legPivotR.position.set(0.27, -0.68, 0.02);
+  legPivotR.position.set(0.215, -0.58, 0.02);
   legPivotR.add(createPlushMeshGroup(legGeo.clone(), true, true));
   bodyPivot.add(legPivotR);
 
-  // 5. Fluffy 3D Pom-Pom Bunny Tail on Lower Back (for 360° & Back-View Scroll Dance!)
+  // 5. Fluffy 3D Pom-Pom Bunny Tail on Lower Back
   const tailPivot = new THREE.Group();
-  tailPivot.position.set(0, -0.44, -0.58);
-  const tailGeo = new THREE.SphereGeometry(0.18, 28, 24);
+  tailPivot.position.set(0, -0.4, -0.44);
+  const tailGeo = new THREE.SphereGeometry(0.148, 28, 24);
   const tailPlush = createPlushMeshGroup(tailGeo, true, true);
-  tailPlush.position.set(0, 0, -0.09);
+  tailPlush.position.set(0, 0, -0.075);
   tailPivot.add(tailPlush);
   bodyPivot.add(tailPivot);
 
   // 6. Ground Contact Shadow Disc
-  const shadowGeo = track(new THREE.PlaneGeometry(2.15, 2.15));
+  const shadowGeo = track(new THREE.PlaneGeometry(1.68, 1.68));
   const shadowMat = track(
     new THREE.MeshBasicMaterial({
       map: shadowTex,
@@ -934,16 +985,16 @@ export function buildMuse3DRig(THREE: ThreeModule): Muse3DRig {
   );
   const shadowDisc = new THREE.Mesh(shadowGeo, shadowMat);
   shadowDisc.rotation.x = -Math.PI / 2;
-  shadowDisc.position.set(0, -1.16, 0);
+  shadowDisc.position.set(0, -1.06, 0);
   root.add(shadowDisc);
 
-  // 7. Real 3D Particle Pool (Hearts & Sparkle Stars orbiting in 3D depth)
+  // 7. Real 3D Particle Pool
   const particlesGroup = new THREE.Group();
   root.add(particlesGroup);
 
-  const heartPartGeo = track(createHeartGeometry(THREE, 0.14, 0.2));
-  const starPartGeo = track(createSparkStarGeometry(THREE, 0.15));
-  const sparkPartGeo = track(new THREE.OctahedronGeometry(0.075, 0));
+  const heartPartGeo = track(createHeartGeometry(THREE, 0.13, 0.2));
+  const starPartGeo = track(createSparkStarGeometry(THREE, 0.14));
+  const sparkPartGeo = track(new THREE.OctahedronGeometry(0.07, 0));
 
   const particleMaterials = {
     heart: track(
@@ -1018,20 +1069,21 @@ export function buildMuse3DRig(THREE: ThreeModule): Muse3DRig {
       if (idx % 3 !== startIdx) continue;
       const item = particleItems[idx];
       const ang = Math.random() * Math.PI * 2;
-      const rad = 0.55 + Math.random() * 0.55;
+      const rad = 0.48 + Math.random() * 0.48;
       item.active = true;
       item.age = 0;
       item.maxAge = 1.15 + Math.random() * 0.55;
       item.mesh.position.set(
         Math.cos(ang) * rad,
-        -0.1 + Math.random() * 0.85,
+        -0.05 + Math.random() * 0.85,
         Math.sin(ang) * rad * 0.85,
       );
-      item.vx = Math.cos(ang) * (0.28 + Math.random() * 0.35);
-      item.vy = 0.85 + Math.random() * 0.75;
-      item.vz = Math.sin(ang) * (0.22 + Math.random() * 0.3);
-      item.spinSpeed = (Math.random() > 0.5 ? 1 : -1) * (2.2 + Math.random() * 2.5);
-      item.baseScale = 0.7 + Math.random() * 0.55;
+      item.vx = Math.cos(ang) * (0.25 + Math.random() * 0.32);
+      item.vy = 0.85 + Math.random() * 0.72;
+      item.vz = Math.sin(ang) * (0.2 + Math.random() * 0.28);
+      item.spinSpeed =
+        (Math.random() > 0.5 ? 1 : -1) * (2.2 + Math.random() * 2.5);
+      item.baseScale = 0.7 + Math.random() * 0.5;
       item.mesh.visible = true;
       spawned++;
     }
