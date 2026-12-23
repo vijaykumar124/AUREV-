@@ -806,7 +806,7 @@ export function buildMuse3DRig(THREE: ThreeModule): Muse3DRig {
   const faceGroup = new THREE.Group();
   const faceGeo = track(createFaceGeometry(THREE));
   const faceMesh = new THREE.Mesh(faceGeo, faceMat);
-  faceMesh.receiveShadow = true;
+  faceMesh.receiveShadow = false;
   faceGroup.add(faceMesh);
   bodyPivot.add(faceGroup);
 

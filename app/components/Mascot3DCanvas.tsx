@@ -153,7 +153,7 @@ export function Mascot3DCanvas({
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         renderer.toneMappingExposure = 1.08;
         renderer.shadowMap.enabled = true;
-        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.shadowMap.type = THREE.PCFShadowMap;
         renderer.domElement.style.width = '100%';
         renderer.domElement.style.height = '100%';
         renderer.domElement.style.display = 'block';
@@ -434,10 +434,10 @@ export function Mascot3DCanvas({
               scaleY = 1 + c * 0.045;
               scaleXZ = 1 - c * 0.025;
               // Wave both arms cheerfully high in air
-              armZL = -2.05 + Math.sin(elapsed * 9.5) * 0.42;
-              armZR = 2.05 + Math.cos(elapsed * 9.5) * 0.42;
-              armXL = -0.18;
-              armXR = -0.18;
+              armZL = -2.32 + Math.sin(elapsed * 9.5) * 0.35;
+              armZR = 2.32 + Math.cos(elapsed * 9.5) * 0.35;
+              armXL = 0.12;
+              armXR = 0.12;
               // Alternate bouncy back footsteps
               legXL = Math.max(0, s) * 0.34;
               legXR = Math.max(0, -s) * 0.34;
@@ -472,9 +472,9 @@ export function Mascot3DCanvas({
               tiltZ = s * 0.15;
               tiltX = 0.07;
               armZL = -1.52 + s * 0.32;
-              armZR = 0.55 - s * 0.24;
+              armZR = 0.72 - s * 0.18;
               armXL = -0.25;
-              armXR = 0.22;
+              armXR = 0.18;
               legXL = Math.max(0, s) * 0.26;
               legXR = Math.max(0, -s) * 0.26;
               tailY = Math.sin(elapsed * 12) * 0.4;
