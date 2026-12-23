@@ -787,6 +787,90 @@ body:has(.myshaky-home) > main {
   }
 }
 
+/* --------------------------------------------------
+ * Global Custom Mouse Cursor (Fine Pointer Only)
+ * -------------------------------------------------- */
+@media (pointer: fine) {
+  html.has-custom-cursor,
+  html.has-custom-cursor * {
+    cursor: none !important;
+  }
+}
+
+.aureve-cursor-dot {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  background: #ff4791;
+  border: 2px solid #ffffff;
+  box-shadow:
+    0 0 0 1px rgba(10, 12, 18, 0.45),
+    0 0 10px rgba(255, 71, 145, 0.7);
+  pointer-events: none;
+  z-index: 9999;
+  will-change: transform, opacity;
+  transition:
+    width 150ms ease,
+    height 150ms ease,
+    background-color 150ms ease,
+    opacity 150ms ease;
+}
+
+.aureve-cursor-dot.is-hovering {
+  width: 7px;
+  height: 7px;
+  background: #00f0ff;
+}
+
+.aureve-cursor-dot.is-pressed {
+  width: 14px;
+  height: 14px;
+  background: #ffe600;
+}
+
+.aureve-cursor-ring {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  border: 2px solid #00f0ff;
+  background: rgba(0, 240, 255, 0.08);
+  box-shadow:
+    0 0 0 1px rgba(10, 12, 18, 0.25),
+    0 0 16px rgba(0, 240, 255, 0.4);
+  pointer-events: none;
+  z-index: 9998;
+  will-change: transform, opacity, width, height;
+  transition:
+    width 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease,
+    background-color 180ms ease,
+    opacity 180ms ease;
+}
+
+.aureve-cursor-ring.is-hovering {
+  width: 48px;
+  height: 48px;
+  border-color: #ff4791;
+  background: rgba(255, 71, 145, 0.14);
+  box-shadow:
+    0 0 0 1px rgba(10, 12, 18, 0.25),
+    0 0 22px rgba(255, 71, 145, 0.55);
+}
+
+.aureve-cursor-ring.is-pressed {
+  width: 24px;
+  height: 24px;
+  border-color: #ffe600;
+  background: rgba(255, 230, 0, 0.18);
+}
+
 .shaky-comic-pop {
   position: fixed;
   top: 24%;

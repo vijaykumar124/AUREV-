@@ -17,6 +17,7 @@ import tailwindCss from './styles/tailwind.css?url';
 import resetStyles from '~/styles/reset.css?url';
 import appStyles from '~/styles/app.css?url';
 import myshakyStyles from '~/styles/myshaky.css?url';
+import {CustomCursor} from './components/CustomCursor';
 import {PageLayout} from './components/PageLayout';
 
 export type RootLoader = typeof loader;
@@ -173,6 +174,7 @@ export function Layout({children}: {children?: React.ReactNode}) {
       </head>
       <body>
         {children}
+        <CustomCursor />
         <ScrollRestoration nonce={nonce} />
         <Scripts nonce={nonce} />
       </body>
