@@ -1,16 +1,11 @@
 import {useEffect, useRef, useState} from 'react';
-import mascotImg from '~/assets/aureve-mascot.png';
-
-type Pose = 'center' | 'right' | 'left' | 'turn';
-
-const POSE_SEQUENCE: Pose[] = ['center', 'right', 'center', 'left'];
-
-const POSE_TRANSFORMS: Record<Pose, string> = {
-  center: 'translate3d(0, 0, 0) rotate(0deg) scale(1, 1)',
-  right: 'translate3d(10px, -12px, 0) rotate(4.5deg) scale(0.985, 1.025)',
-  left: 'translate3d(-10px, -12px, 0) rotate(-4.5deg) scale(0.985, 1.025)',
-  turn: 'translate3d(0, -24px, 0) rotate(-10deg) scale(1.06, 1.08)',
-};
+import mascotArmL from '~/assets/mascot-arm-l.png';
+import mascotArmR from '~/assets/mascot-arm-r.png';
+import mascotFaceBlink from '~/assets/mascot-face-blink.png';
+import mascotFaceTurn from '~/assets/mascot-face-turn.png';
+import mascotLegL from '~/assets/mascot-leg-l.png';
+import mascotLegR from '~/assets/mascot-leg-r.png';
+import mascotTorso from '~/assets/mascot-torso.png';
 
 interface KineticCenterpieceProps {
   accentColor: string;
@@ -20,8 +15,8 @@ interface KineticCenterpieceProps {
 }
 
 /**
- * Fixed 4-pose animated hero centerpiece using the plush AUREVÉ mascot PNG,
- * floor reflection, scroll scaling, and cursor-sweep color-ripple physics.
+ * Fixed 60fps articulated plush mascot centerpiece with waving arms, kicking legs,
+ * natural eye blinks, synced floor reflection, scroll scaling, and cursor-fling physics.
  */
 export function KineticCenterpiece({
   accentColor,
@@ -29,8 +24,8 @@ export function KineticCenterpiece({
   visible,
   onShiftColor,
 }: KineticCenterpieceProps) {
-  const [poseIdx, setPoseIdx] = useState(0);
   const [isTurned, setIsTurned] = useState(false);
+  const [isBlinking, setIsBlinking] = useState(false);
   const [flingOffset, setFlingOffset] = useState(0);
   const lastMouseRef = useRef<{x: number; time: number}>({x: 0, time: 0});
   const cooldownRef = useRef(0);
@@ -41,11 +36,16 @@ export function KineticCenterpiece({
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (prefersReduced) return;
 
-    const timer = window.setInterval(() => {
-      setPoseIdx((prev) => (prev + 1) % POSE_SEQUENCE.length);
-    }, 220);
+    let blinkTimeout = 0;
+    const blinkInterval = window.setInterval(() => {
+      setIsBlinking(true);
+      blinkTimeout = window.setTimeout(() => setIsBlinking(false), 150);
+    }, 3100);
 
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(blinkInterval);
+      if (blinkTimeout) window.clearTimeout(blinkTimeout);
+    };
   }, []);
 
   const triggerFling = (
@@ -66,7 +66,7 @@ export function KineticCenterpiece({
     }, 240);
     window.setTimeout(() => {
       setIsTurned(false);
-    }, 480);
+    }, 520);
   };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -81,7 +81,6 @@ export function KineticCenterpiece({
     lastMouseRef.current = {x: e.clientX, time: now};
   };
 
-  const activePose: Pose = isTurned ? 'turn' : POSE_SEQUENCE[poseIdx];
   const scale = 1 - Math.min(1, Math.max(0, scrollProgress)) * 0.364;
   const reflectionOpacity =
     scrollProgress >= 0.75 ? 0 : 0.34 * (1 - scrollProgress / 0.75);
@@ -116,16 +115,9 @@ export function KineticCenterpiece({
           className="absolute bottom-14 w-56 h-10 rounded-full blur-2xl opacity-45 pointer-events-none"
           style={{backgroundColor: accentColor}}
         />
-        <img
-          src={mascotImg}
-          alt="AUREVÉ cute plush mascot"
-          draggable={false}
-          className="w-[74%] h-[74%] object-contain select-none drop-shadow-[0_24px_38px_rgba(0,0,0,0.4)]"
-          style={{
-            transform: POSE_TRANSFORMS[activePose],
-            transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
-          }}
-        />
+        <div className="relative w-[92%] aspect-[481/499] drop-shadow-[0_24px_38px_rgba(0,0,0,0.42)]">
+          <MascotRig isTurned={isTurned} isBlinking={isBlinking} />
+        </div>
       </div>
 
       <div
@@ -133,17 +125,71 @@ export function KineticCenterpiece({
         className="shaky-centerpiece-reflection flex items-end justify-center"
         style={{opacity: reflectionOpacity}}
       >
+        <div className="w-[330px] aspect-[481/499] shrink-0 -mb-[54px]">
+          <MascotRig isTurned={isTurned} isBlinking={isBlinking} decorative />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MascotRig({
+  isTurned,
+  isBlinking,
+  decorative = false,
+}: {
+  isTurned: boolean;
+  isBlinking: boolean;
+  decorative?: boolean;
+}) {
+  return (
+    <div className={`mascot-rig-stage ${isTurned ? 'is-turned' : ''}`}>
+      <img
+        src={mascotLegL}
+        alt=""
+        draggable={false}
+        className="mascot-part mascot-leg-l"
+      />
+      <img
+        src={mascotLegR}
+        alt=""
+        draggable={false}
+        className="mascot-part mascot-leg-r"
+      />
+      <img
+        src={mascotArmL}
+        alt=""
+        draggable={false}
+        className="mascot-part mascot-arm-l"
+      />
+      <img
+        src={mascotArmR}
+        alt=""
+        draggable={false}
+        className="mascot-part mascot-arm-r"
+      />
+      <img
+        src={mascotTorso}
+        alt={decorative ? '' : 'AUREVÉ dancing plush mascot'}
+        draggable={false}
+        className="mascot-part"
+      />
+      {!isTurned && isBlinking && (
         <img
-          src={mascotImg}
+          src={mascotFaceBlink}
           alt=""
           draggable={false}
-          className="w-[250px] h-[270px] shrink-0 object-contain object-bottom select-none"
-          style={{
-            transform: POSE_TRANSFORMS[activePose],
-            transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
-          }}
+          className="mascot-part"
         />
-      </div>
+      )}
+      {isTurned && (
+        <img
+          src={mascotFaceTurn}
+          alt=""
+          draggable={false}
+          className="mascot-part"
+        />
+      )}
     </div>
   );
 }
