@@ -1,5 +1,5 @@
-import {Suspense} from 'react';
-import {Await, NavLink, useAsyncValue} from 'react-router';
+import {Suspense, useEffect, useRef, useState} from 'react';
+import {Await, Link, NavLink, useAsyncValue} from 'react-router';
 import {
   type CartViewPayload,
   useAnalytics,
@@ -13,6 +13,7 @@ interface HeaderProps {
   cart: Promise<CartApiQueryFragment | null>;
   isLoggedIn: Promise<boolean>;
   publicStoreDomain: string;
+  isHome?: boolean;
 }
 
 type Viewport = 'desktop' | 'mobile';
@@ -22,7 +23,12 @@ export function Header({
   isLoggedIn,
   cart,
   publicStoreDomain,
+  isHome = false,
 }: HeaderProps) {
+  if (isHome) {
+    return <FloatingHomeHeader isLoggedIn={isLoggedIn} cart={cart} />;
+  }
+
   const {shop, menu} = header;
   return (
     <header className="header">
@@ -37,6 +43,212 @@ export function Header({
       />
       <HeaderCtas isLoggedIn={isLoggedIn} cart={cart} />
     </header>
+  );
+}
+
+function FloatingHomeHeader({
+  isLoggedIn,
+  cart,
+}: Pick<HeaderProps, 'isLoggedIn' | 'cart'>) {
+  const {open} = useAside();
+  const [navHidden, setNavHidden] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const lastScrollY = useRef(0);
+
+  useEffect(() => {
+    const onScroll = () => {
+      const y = window.scrollY;
+      if (y <= 30) {
+        setNavHidden(false);
+      } else if (y > 50 && y > lastScrollY.current) {
+        setNavHidden(true);
+      } else if (y < lastScrollY.current - 6) {
+        setNavHidden(false);
+      }
+      lastScrollY.current = y;
+    };
+
+    window.addEventListener('scroll', onScroll, {passive: true});
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  return (
+    <header className={`shaky-top-bar ${navHidden ? 'is-scrolled' : ''}`}>
+      <div className="shaky-brand-badge">
+        <Link to="/" className="shaky-brand-link">
+          AUREVÉ LAB.
+        </Link>
+        <span className="shaky-glass-pill !py-1 !px-2.5 !text-[10px] pointer-events-none">
+          v2.0
+        </span>
+      </div>
+
+      <nav className="shaky-center-nav" aria-label="Primary navigation">
+        <NavLink to="/" end className="shaky-nav-link is-active">
+          HOME
+        </NavLink>
+        <Link to="/collections" className="shaky-nav-link">
+          COLLECTIONS
+        </Link>
+        <a href="#aureve-story" className="shaky-nav-link">
+          CAPSULES
+        </a>
+        <a href="#findmyaureve" className="shaky-nav-link">
+          FINDER
+        </a>
+      </nav>
+
+      <div className="shaky-right-actions">
+        <button
+          type="button"
+          className="shaky-glass-pill hidden sm:inline-flex"
+          onClick={() => open('search')}
+        >
+          Search
+        </button>
+        <Link to="/account" className="shaky-glass-pill hidden sm:inline-flex">
+          <Suspense fallback="Sign in">
+            <Await resolve={isLoggedIn} errorElement="Sign in">
+              {(loggedIn) => (loggedIn ? 'Account' : 'Sign in')}
+            </Await>
+          </Suspense>
+        </Link>
+        <CartPillToggle cart={cart} />
+        <button
+          type="button"
+          aria-label="Toggle navigation menu"
+          aria-expanded={menuOpen}
+          className="shaky-hamburger-btn"
+          onClick={() => setMenuOpen((prev) => !prev)}
+        >
+          <span
+            className="shaky-hamburger-bar"
+            style={
+              menuOpen ? {transform: 'translateY(7.5px) rotate(45deg)'} : undefined
+            }
+          />
+          <span
+            className="shaky-hamburger-bar"
+            style={menuOpen ? {opacity: 0} : undefined}
+          />
+          <span
+            className="shaky-hamburger-bar"
+            style={
+              menuOpen
+                ? {transform: 'translateY(-7.5px) rotate(-45deg)'}
+                : undefined
+            }
+          />
+        </button>
+      </div>
+
+      {menuOpen && (
+        <div className="shaky-dropdown" role="menu">
+          <Link
+            to="/"
+            className="shaky-dropdown-item"
+            onClick={() => setMenuOpen(false)}
+          >
+            <span>Home</span>
+            <span className="text-xs opacity-60">01</span>
+          </Link>
+          <Link
+            to="/collections"
+            className="shaky-dropdown-item"
+            onClick={() => setMenuOpen(false)}
+          >
+            <span>Collections</span>
+            <span className="text-xs opacity-60">02</span>
+          </Link>
+          <a
+            href="#aureve-story"
+            className="shaky-dropdown-item"
+            onClick={() => setMenuOpen(false)}
+          >
+            <span>Capsules</span>
+            <span className="text-xs opacity-60">03</span>
+          </a>
+          <a
+            href="#findmyaureve"
+            className="shaky-dropdown-item"
+            onClick={() => setMenuOpen(false)}
+          >
+            <span>Find Your Drop</span>
+            <span className="text-xs opacity-60">04</span>
+          </a>
+          <button
+            type="button"
+            className="shaky-dropdown-item"
+            onClick={() => {
+              setMenuOpen(false);
+              open('search');
+            }}
+          >
+            <span>Search</span>
+            <span className="text-xs opacity-60">⌘K</span>
+          </button>
+          <button
+            type="button"
+            className="shaky-dropdown-item"
+            onClick={() => {
+              setMenuOpen(false);
+              open('cart');
+            }}
+          >
+            <span>Cart</span>
+            <span className="text-xs opacity-60">→</span>
+          </button>
+          <Link
+            to="/account"
+            className="shaky-dropdown-item"
+            onClick={() => setMenuOpen(false)}
+          >
+            <span>Account</span>
+            <span className="text-xs opacity-60">↗</span>
+          </Link>
+        </div>
+      )}
+    </header>
+  );
+}
+
+function CartPillToggle({cart}: Pick<HeaderProps, 'cart'>) {
+  return (
+    <Suspense fallback={<CartPillBadge count={0} />}>
+      <Await resolve={cart}>
+        <CartPillBanner />
+      </Await>
+    </Suspense>
+  );
+}
+
+function CartPillBanner() {
+  const originalCart = useAsyncValue() as CartApiQueryFragment | null;
+  const cart = useOptimisticCart(originalCart);
+  return <CartPillBadge count={cart?.totalQuantity ?? 0} />;
+}
+
+function CartPillBadge({count}: {count: number}) {
+  const {open} = useAside();
+  const {publish, shop, cart, prevCart} = useAnalytics();
+
+  return (
+    <a
+      href="/cart"
+      className="shaky-glass-pill"
+      onClick={(e) => {
+        e.preventDefault();
+        open('cart');
+        publish('cart_viewed', {
+          cart,
+          prevCart,
+          shop,
+          url: window.location.href || '',
+        } as CartViewPayload);
+      }}
+    >
+      Cart ({count})
+    </a>
   );
 }
 

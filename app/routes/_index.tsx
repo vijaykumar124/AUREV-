@@ -1,54 +1,37 @@
-import {Await, useLoaderData, Link} from 'react-router';
+import {Suspense, useEffect, useRef, useState} from 'react';
+import {Await, Link, useLoaderData} from 'react-router';
 import type {Route} from './+types/_index';
-import {Suspense} from 'react';
-import {Image} from '@shopify/hydrogen';
-import type {
-  FeaturedCollectionFragment,
-  RecommendedProductsQuery,
-} from 'storefrontapi.generated';
-import {ProductItem} from '~/components/ProductItem';
-import {MockShopNotice} from '~/components/MockShopNotice';
+import type {RecommendedProductsQuery} from 'storefrontapi.generated';
+import {FlowNarrativeLine} from '~/components/FlowNarrativeLine';
+import {KineticCenterpiece} from '~/components/KineticCenterpiece';
+import {ProductFinderMatrix} from '~/components/ProductFinderMatrix';
+import {DIVERSE_THEME_COLORS} from '~/lib/aureveTheme';
 
 export const meta: Route.MetaFunction = () => {
-  return [{title: 'Hydrogen | Home'}];
+  return [{title: 'AUREVÉ | Kinetic Studio & Storefront'}];
 };
 
 export async function loader(args: Route.LoaderArgs) {
-  // Start fetching non-critical data without blocking time to first byte
   const deferredData = loadDeferredData(args);
-
-  // Await the critical data required to render initial state of the page
   const criticalData = await loadCriticalData(args);
-
   return {...deferredData, ...criticalData};
 }
 
-/**
- * Load data necessary for rendering content above the fold. This is the critical data
- * needed to render the page. If it's unavailable, the whole page should 400 or 500 error.
- */
 async function loadCriticalData({context}: Route.LoaderArgs) {
-  const [{collections}] = await Promise.all([
-    context.storefront.query(FEATURED_COLLECTION_QUERY),
-    // Add other queries here, so that they are loaded in parallel
-  ]);
+  const featured = await context.storefront
+    .query(FEATURED_COLLECTION_QUERY)
+    .catch(() => ({collections: {nodes: []}}));
 
   return {
     isShopLinked: Boolean(context.env.PUBLIC_STORE_DOMAIN),
-    featuredCollection: collections.nodes[0],
+    featuredCollection: featured?.collections?.nodes?.[0] ?? null,
   };
 }
 
-/**
- * Load data for rendering content below the fold. This data is deferred and will be
- * fetched after the initial page load. If it's unavailable, the page should still 200.
- * Make sure to not throw any errors here, as it will cause the page to 500.
- */
 function loadDeferredData({context}: Route.LoaderArgs) {
   const recommendedProducts = context.storefront
     .query(RECOMMENDED_PRODUCTS_QUERY)
     .catch((error: Error) => {
-      // Log query errors, but don't throw them so the page can still render
       console.error(error);
       return null;
     });
@@ -58,69 +41,281 @@ function loadDeferredData({context}: Route.LoaderArgs) {
   };
 }
 
+interface RippleWave {
+  id: number;
+  x: number;
+  y: number;
+  color: string;
+}
+
+const CAPSULE_PRESS_ITEMS = [
+  '01 · Aether Heavyweight Fleece',
+  '02 · Kinetic Boxy Capsule',
+  '03 · Chrome Studio Outerwear',
+  '04 · 24-Frequency Dye Lab',
+  '05 · Midnight Mesh Program',
+  '06 · Neon Utility Hardware',
+  '07 · Limited Archive Editions',
+];
+
+const CRAFT_SPECS = [
+  '480 GSM Combed Loopback',
+  'Enzyme Pigment Garment Wash',
+  'Custom Woven Neck & Hem Labels',
+  'Edge-Rendered on Shopify Oxygen',
+  'Numbered Small-Batch Releases',
+];
+
+const ECOSYSTEM_PILLS = [
+  {label: 'Instagram', to: '/collections/all'},
+  {label: 'Lookbook', to: '/blogs/journal'},
+  {label: 'Collections', to: '/collections'},
+  {label: 'Drop Finder', to: '#findmyaureve', isHash: true},
+];
+
 export default function Homepage() {
   const data = useLoaderData<typeof loader>();
-  return (
-    <div className="home">
-      {data.isShopLinked ? null : <MockShopNotice />}
-      <FeaturedCollection collection={data.featuredCollection} />
-      <RecommendedProducts products={data.recommendedProducts} />
-    </div>
-  );
-}
+  const [colorIdx, setColorIdx] = useState(1); // #0f2350 deep navy initial SSR match
+  const [ripples, setRipples] = useState<RippleWave[]>([]);
+  const [shoutText, setShoutText] = useState<string | null>(null);
+  const [heroScrollProgress, setHeroScrollProgress] = useState(0);
+  const [centerpieceVisible, setCenterpieceVisible] = useState(true);
+  const heroRef = useRef<HTMLElement>(null);
+  const rippleIdRef = useRef(0);
 
-function FeaturedCollection({
-  collection,
-}: {
-  collection: FeaturedCollectionFragment;
-}) {
-  if (!collection) return null;
-  const image = collection?.image;
+  useEffect(() => {
+    let rafId = 0;
+
+    const updateScroll = () => {
+      const hero = heroRef.current;
+      if (!hero) return;
+      const rect = hero.getBoundingClientRect();
+      const vh = window.innerHeight || 1;
+      const totalTravel = Math.max(1, hero.offsetHeight - vh);
+      const traveled = Math.min(totalTravel, Math.max(0, -rect.top));
+      const progress = traveled / totalTravel;
+      setHeroScrollProgress(progress);
+      setCenterpieceVisible(rect.bottom > vh * 0.42);
+    };
+
+    const onScroll = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(updateScroll);
+    };
+
+    updateScroll();
+    window.addEventListener('scroll', onScroll, {passive: true});
+    window.addEventListener('resize', onScroll, {passive: true});
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, []);
+
+  const handleShiftColor = (originX: number, originY: number) => {
+    const nextIdx = (colorIdx + 1) % DIVERSE_THEME_COLORS.length;
+    const nextColor = DIVERSE_THEME_COLORS[nextIdx];
+    const id = ++rippleIdRef.current;
+
+    setColorIdx(nextIdx);
+    setRipples((prev) => [...prev.slice(-3), {id, x: originX, y: originY, color: nextColor}]);
+    setShoutText(nextIdx % 2 === 0 ? 'WHAAAAT!?' : 'DROP SHIFT!');
+
+    window.setTimeout(() => {
+      setRipples((prev) => prev.filter((item) => item.id !== id));
+    }, 760);
+    window.setTimeout(() => {
+      setShoutText(null);
+    }, 760);
+  };
+
+  const activeThemeColor = DIVERSE_THEME_COLORS[colorIdx];
+
   return (
-    <Link
-      className="featured-collection"
-      to={`/collections/${collection.handle}`}
-    >
-      {image && (
-        <div className="featured-collection-image">
-          <Image
-            data={image}
-            sizes="100vw"
-            alt={image.altText || collection.title}
+    <div className="myshaky-home">
+      {/* Hero & Scroll-Driven Obstacle-Avoidance Narrative */}
+      <section
+        id="aureve-hero"
+        ref={heroRef}
+        className="shaky-hero-stage"
+        style={{backgroundColor: activeThemeColor}}
+      >
+        <div aria-hidden="true" className="shaky-spotlight" />
+
+        {ripples.map((wave) => (
+          <div
+            key={wave.id}
+            aria-hidden="true"
+            className="shaky-color-ripple"
+            style={{
+              left: `${wave.x}px`,
+              top: `${wave.y}px`,
+              backgroundColor: wave.color,
+            }}
           />
-        </div>
-      )}
-      <h1>{collection.title}</h1>
-    </Link>
-  );
-}
+        ))}
 
-function RecommendedProducts({
-  products,
-}: {
-  products: Promise<RecommendedProductsQuery | null>;
-}) {
-  return (
-    <section
-      className="recommended-products"
-      aria-labelledby="recommended-products"
-    >
-      <h2 id="recommended-products">Recommended Products</h2>
-      <Suspense fallback={<div>Loading...</div>}>
-        <Await resolve={products}>
-          {(response) => (
-            <div className="recommended-products-grid">
-              {response
-                ? response.products.nodes.map((product) => (
-                    <ProductItem key={product.id} product={product} />
-                  ))
-                : null}
+        {shoutText && (
+          <div aria-hidden="true" className="shaky-comic-pop">
+            {shoutText}
+          </div>
+        )}
+
+        <KineticCenterpiece
+          accentColor={activeThemeColor}
+          scrollProgress={heroScrollProgress}
+          visible={centerpieceVisible}
+          onShiftColor={handleShiftColor}
+        />
+
+        <div className="shaky-hero-hint">
+          <span>Swipe or tap figure ·</span>
+          <span className="text-[#00f0ff] font-mono">{activeThemeColor}</span>
+        </div>
+
+        {/* Scroll-Driven Narrative Blocks */}
+        <div id="aureve-story" className="flow-narrative-container">
+          {/* Block 1 (01 // THE SPARK, left column, right-aligned) */}
+          <div className="w-full sm:w-[340px] self-start sm:text-right space-y-3">
+            <div className="text-[11px] font-bold tracking-[2.5px] uppercase text-[#00f0ff]">
+              01 // THE SPARK
             </div>
+            <div className="text-[15px] leading-[1.55] font-bold text-white/95 space-y-1">
+              <FlowNarrativeLine direction="left" maxShift={170}>
+                Born from late-night studio cuts,
+              </FlowNarrativeLine>
+              <FlowNarrativeLine direction="left" maxShift={170}>
+                bold pigment washes, and motion
+              </FlowNarrativeLine>
+              <FlowNarrativeLine direction="left" maxShift={170}>
+                that refuses to sit still on screen.
+              </FlowNarrativeLine>
+              <FlowNarrativeLine
+                direction="left"
+                maxShift={170}
+                className="text-[#ffe600] text-lg font-extrabold pt-1"
+              >
+                Whaaaat!?
+              </FlowNarrativeLine>
+            </div>
+          </div>
+
+          {/* Block 2 (02 // 24 FREQUENCIES, right column, left-aligned) */}
+          <div className="w-full sm:w-[340px] self-end text-left space-y-3">
+            <div className="text-[11px] font-bold tracking-[2.5px] uppercase text-[#00f0ff]">
+              02 // 24 FREQUENCIES
+            </div>
+            <div className="text-[15px] leading-[1.55] font-bold text-white/95 space-y-1">
+              <FlowNarrativeLine direction="right" maxShift={170}>
+                Every capsule maps to 24 Color
+              </FlowNarrativeLine>
+              <FlowNarrativeLine direction="right" maxShift={170}>
+                Frequencies — heavyweight silhouettes
+              </FlowNarrativeLine>
+              <FlowNarrativeLine direction="right" maxShift={170}>
+                tuned for kinetic movement and
+              </FlowNarrativeLine>
+              <FlowNarrativeLine direction="right" maxShift={170}>
+                everyday streetwear presence.
+              </FlowNarrativeLine>
+            </div>
+          </div>
+
+          {/* Block 3A & 3B Split Wings flanking the centerpiece */}
+          <div className="flow-split-wings">
+            <div className="sm:text-right space-y-3">
+              <div className="text-[11px] font-bold tracking-[2.5px] uppercase text-white/70">
+                FEATURED CAPSULES
+              </div>
+              <ul className="space-y-2 text-[12.5px] font-bold text-white/90">
+                {CAPSULE_PRESS_ITEMS.map((item) => (
+                  <li key={item}>
+                    <FlowNarrativeLine direction="left" maxShift={135}>
+                      {item}
+                    </FlowNarrativeLine>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="text-left space-y-3">
+              <div className="text-[11px] font-bold tracking-[2.5px] uppercase text-white/70">
+                CRAFT &amp; STANDARDS
+              </div>
+              <ul className="space-y-2 text-[12.5px] font-bold text-white/90">
+                {CRAFT_SPECS.map((item) => (
+                  <li key={item}>
+                    <FlowNarrativeLine direction="right" maxShift={135}>
+                      {item}
+                    </FlowNarrativeLine>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+
+          {/* Block 4 (CONNECT & ECOSYSTEM, centered static block) */}
+          <div className="text-center space-y-6 pt-8 pb-6">
+            <div className="text-[11px] font-bold tracking-[2.5px] uppercase text-white/75">
+              CONNECT &amp; ECOSYSTEM
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              {ECOSYSTEM_PILLS.map((pill) =>
+                pill.isHash ? (
+                  <a
+                    key={pill.label}
+                    href={pill.to}
+                    className="shaky-ecosystem-pill"
+                  >
+                    {pill.label}
+                  </a>
+                ) : (
+                  <Link
+                    key={pill.label}
+                    to={pill.to}
+                    prefetch="intent"
+                    className="shaky-ecosystem-pill"
+                  >
+                    {pill.label}
+                  </Link>
+                ),
+              )}
+            </div>
+
+            {data.featuredCollection && (
+              <div>
+                <Link
+                  to={`/collections/${data.featuredCollection.handle}`}
+                  prefetch="intent"
+                  className="shaky-cyan-link inline-flex items-center gap-2 text-xs font-bold tracking-[1.8px] uppercase"
+                >
+                  Featured Drop: {data.featuredCollection.title} →
+                </Link>
+              </div>
+            )}
+
+            <h2 className="shaky-manifesto-title">
+              AUREVÉ moving, wear it now!
+            </h2>
+          </div>
+        </div>
+      </section>
+
+      {/* Dark Interactive Realm + Pink Reveal Matrix + Footer */}
+      <Suspense fallback={<ProductFinderMatrix products={[]} />}>
+        <Await
+          resolve={data.recommendedProducts}
+          errorElement={<ProductFinderMatrix products={[]} />}
+        >
+          {(response: RecommendedProductsQuery | null) => (
+            <ProductFinderMatrix
+              products={response?.products?.nodes ?? []}
+            />
           )}
         </Await>
       </Suspense>
-      <br />
-    </section>
+    </div>
   );
 }
 
@@ -168,7 +363,7 @@ const RECOMMENDED_PRODUCTS_QUERY = `#graphql
   }
   query RecommendedProducts ($country: CountryCode, $language: LanguageCode)
     @inContext(country: $country, language: $language) {
-    products(first: 4, sortKey: UPDATED_AT, reverse: true) {
+    products(first: 15, sortKey: UPDATED_AT, reverse: true) {
       nodes {
         ...RecommendedProduct
       }
