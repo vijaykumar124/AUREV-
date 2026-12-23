@@ -687,6 +687,108 @@ body:has(.myshaky-home) > main {
   animation: mascotFloatUp 1.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+/* 3D Front <-> Back Turn-Around Flip on Scroll */
+.mascot-flip-wrap {
+  perspective: 1000px;
+}
+
+.mascot-flipper {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.mascot-flipper.is-back-view {
+  transform: rotateY(180deg);
+}
+
+.mascot-flip-face {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.mascot-flip-back {
+  transform: rotateY(180deg);
+}
+
+/* Back-View ("Ulta") Cheeky Hip-Wiggle & High-Wave Dance */
+.mascot-rig-stage.is-back-dance {
+  animation: mascotBackWiggle 0.68s ease-in-out infinite;
+}
+
+.mascot-rig-stage.is-back-dance .mascot-arm-l {
+  animation: mascotBackArmL 0.68s ease-in-out infinite;
+}
+
+.mascot-rig-stage.is-back-dance .mascot-arm-r {
+  animation: mascotBackArmR 0.68s ease-in-out infinite;
+}
+
+.mascot-rig-stage.is-back-dance .mascot-leg-l {
+  animation: mascotBackLegL 0.68s ease-in-out infinite;
+}
+
+.mascot-rig-stage.is-back-dance .mascot-leg-r {
+  animation: mascotBackLegR 0.68s ease-in-out infinite;
+}
+
+@keyframes mascotBackWiggle {
+  0%,
+  100% {
+    transform: translate3d(-10px, -4px, 0) rotate(-7deg) scale(1.02, 0.98);
+  }
+  50% {
+    transform: translate3d(10px, -13px, 0) rotate(7deg) scale(0.99, 1.03);
+  }
+}
+
+@keyframes mascotBackArmL {
+  0%,
+  100% {
+    transform: rotate(112deg);
+  }
+  50% {
+    transform: rotate(68deg);
+  }
+}
+
+@keyframes mascotBackArmR {
+  0%,
+  100% {
+    transform: rotate(-68deg);
+  }
+  50% {
+    transform: rotate(-112deg);
+  }
+}
+
+@keyframes mascotBackLegL {
+  0%,
+  100% {
+    transform: translate3d(-4px, -13px, 0) rotate(16deg);
+  }
+  50% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+}
+
+@keyframes mascotBackLegR {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(4px, -13px, 0) rotate(-16deg);
+  }
+}
+
 @keyframes mascotFloatUp {
   0% {
     opacity: 0;

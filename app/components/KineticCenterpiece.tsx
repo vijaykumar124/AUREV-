@@ -1,6 +1,7 @@
 import {type CSSProperties, useCallback, useEffect, useRef, useState} from 'react';
 import mascotArmL from '~/assets/mascot-arm-l.png';
 import mascotArmR from '~/assets/mascot-arm-r.png';
+import mascotBackTorso from '~/assets/mascot-back-torso.png';
 import mascotFaceBlink from '~/assets/mascot-face-blink.png';
 import mascotFaceLove from '~/assets/mascot-face-love.png';
 import mascotFaceNaughty from '~/assets/mascot-face-naughty.png';
@@ -34,9 +35,9 @@ interface KineticCenterpieceProps {
 const PARTICLE_COLORS = ['#ff4791', '#ff8fdd', '#ffe600', '#00f0ff', '#ffffff'];
 
 /**
- * Fixed 60fps articulated plush mascot centerpiece supporting dance groove,
- * 360° spin twirls, Love mode (heart eyes + floating heart showers),
- * Cute Naughty mode (wink + tongue-out wiggle), and cursor-fling physics.
+ * Fixed 60fps articulated plush mascot centerpiece:
+ * - Front view at top with Dance, 360° Spin, Love ♥, and Naughty :P moods
+ * - Turns around (3D 180° flip to back view) when scrolling down into narrative
  */
 export function KineticCenterpiece({
   accentColor,
@@ -57,6 +58,9 @@ export function KineticCenterpiece({
   const lastMouseRef = useRef<{x: number; time: number}>({x: 0, time: 0});
   const cooldownRef = useRef(0);
   const particleIdRef = useRef(0);
+
+  // Turns around to back-view ("ulta") when user scrolls down past hero top
+  const isBackView = scrollProgress > 0.12;
 
   const spawnParticles = useCallback(
     (kind: FloatingParticle['kind'], count: number) => {
@@ -109,21 +113,31 @@ export function KineticCenterpiece({
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (prefersReduced) return;
 
-    const timer = window.setInterval(() => {
-      if (mood === 'love' || isHoverLove) {
-        spawnParticles('heart', 3);
-      } else if (mood === 'naughty') {
-        spawnParticles('wink', 2);
-      } else {
-        // Surprise joyful 360° spin every ~7.5s in normal dance mode
-        setIsSpinning(true);
-        spawnParticles('spark', 4);
-        window.setTimeout(() => setIsSpinning(false), 900);
-      }
-    }, mood === 'love' ? 950 : mood === 'naughty' ? 1400 : 7500);
+    const timer = window.setInterval(
+      () => {
+        if (isBackView) {
+          spawnParticles('wink', 2);
+        } else if (mood === 'love' || isHoverLove) {
+          spawnParticles('heart', 3);
+        } else if (mood === 'naughty') {
+          spawnParticles('wink', 2);
+        } else {
+          setIsSpinning(true);
+          spawnParticles('spark', 4);
+          window.setTimeout(() => setIsSpinning(false), 900);
+        }
+      },
+      isBackView
+        ? 1500
+        : mood === 'love'
+          ? 950
+          : mood === 'naughty'
+            ? 1400
+            : 7500,
+    );
 
     return () => window.clearInterval(timer);
-  }, [mood, isHoverLove, spawnParticles]);
+  }, [mood, isHoverLove, isBackView, spawnParticles]);
 
   // Replay 360° spin whenever Spin button / token triggers
   useEffect(() => {
@@ -192,7 +206,7 @@ export function KineticCenterpiece({
   const glowColor =
     activeMood === 'love'
       ? '#ff4791'
-      : activeMood === 'naughty'
+      : activeMood === 'naughty' || isBackView
         ? '#ffe600'
         : accentColor;
 
@@ -256,13 +270,26 @@ export function KineticCenterpiece({
           </div>
         ))}
 
-        <div className="relative w-[92%] aspect-[481/499] drop-shadow-[0_24px_38px_rgba(0,0,0,0.42)]">
-          <MascotRig
-            mood={activeMood}
-            isTurned={isTurned}
-            isSpinning={isSpinning}
-            isBlinking={isBlinking}
-          />
+        <div className="mascot-flip-wrap relative w-[92%] aspect-[481/499] drop-shadow-[0_24px_38px_rgba(0,0,0,0.42)]">
+          <div className={`mascot-flipper ${isBackView ? 'is-back-view' : ''}`}>
+            <div className="mascot-flip-face">
+              <MascotRig
+                mood={activeMood}
+                isTurned={isTurned}
+                isSpinning={isSpinning}
+                isBlinking={isBlinking}
+              />
+            </div>
+            <div className="mascot-flip-face mascot-flip-back">
+              <MascotRig
+                mood={activeMood}
+                isTurned={isTurned}
+                isSpinning={isSpinning}
+                isBlinking={false}
+                isBack
+              />
+            </div>
+          </div>
         </div>
       </div>
 
@@ -271,14 +298,28 @@ export function KineticCenterpiece({
         className="shaky-centerpiece-reflection flex items-end justify-center"
         style={{opacity: reflectionOpacity}}
       >
-        <div className="w-[330px] aspect-[481/499] shrink-0 -mb-[54px]">
-          <MascotRig
-            mood={activeMood}
-            isTurned={isTurned}
-            isSpinning={isSpinning}
-            isBlinking={isBlinking}
-            decorative
-          />
+        <div className="mascot-flip-wrap w-[330px] aspect-[481/499] shrink-0 -mb-[54px]">
+          <div className={`mascot-flipper ${isBackView ? 'is-back-view' : ''}`}>
+            <div className="mascot-flip-face">
+              <MascotRig
+                mood={activeMood}
+                isTurned={isTurned}
+                isSpinning={isSpinning}
+                isBlinking={isBlinking}
+                decorative
+              />
+            </div>
+            <div className="mascot-flip-face mascot-flip-back">
+              <MascotRig
+                mood={activeMood}
+                isTurned={isTurned}
+                isSpinning={isSpinning}
+                isBlinking={false}
+                isBack
+                decorative
+              />
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -290,23 +331,27 @@ function MascotRig({
   isTurned,
   isSpinning,
   isBlinking,
+  isBack = false,
   decorative = false,
 }: {
   mood: MascotMood;
   isTurned: boolean;
   isSpinning: boolean;
   isBlinking: boolean;
+  isBack?: boolean;
   decorative?: boolean;
 }) {
   const modeClass = isSpinning
     ? 'is-spinning'
     : isTurned
       ? 'is-turned'
-      : mood === 'love'
-        ? 'is-love'
-        : mood === 'naughty'
-          ? 'is-naughty'
-          : '';
+      : isBack
+        ? 'is-back-dance'
+        : mood === 'love'
+          ? 'is-love'
+          : mood === 'naughty'
+            ? 'is-naughty'
+            : '';
 
   return (
     <div className={`mascot-rig-stage ${modeClass}`}>
@@ -335,43 +380,44 @@ function MascotRig({
         className="mascot-part mascot-arm-r"
       />
       <img
-        src={mascotTorso}
+        src={isBack ? mascotBackTorso : mascotTorso}
         alt={decorative ? '' : 'AUREVÉ interactive plush mascot'}
         draggable={false}
         className="mascot-part"
       />
 
-      {isTurned ? (
-        <img
-          src={mascotFaceTurn}
-          alt=""
-          draggable={false}
-          className="mascot-part"
-        />
-      ) : mood === 'love' ? (
-        <img
-          src={mascotFaceLove}
-          alt=""
-          draggable={false}
-          className="mascot-part"
-        />
-      ) : mood === 'naughty' ? (
-        <img
-          src={mascotFaceNaughty}
-          alt=""
-          draggable={false}
-          className="mascot-part"
-        />
-      ) : (
-        isBlinking && (
+      {!isBack &&
+        (isTurned ? (
           <img
-            src={mascotFaceBlink}
+            src={mascotFaceTurn}
             alt=""
             draggable={false}
             className="mascot-part"
           />
-        )
-      )}
+        ) : mood === 'love' ? (
+          <img
+            src={mascotFaceLove}
+            alt=""
+            draggable={false}
+            className="mascot-part"
+          />
+        ) : mood === 'naughty' ? (
+          <img
+            src={mascotFaceNaughty}
+            alt=""
+            draggable={false}
+            className="mascot-part"
+          />
+        ) : (
+          isBlinking && (
+            <img
+              src={mascotFaceBlink}
+              alt=""
+              draggable={false}
+              className="mascot-part"
+            />
+          )
+        ))}
     </div>
   );
 }
