@@ -15,10 +15,9 @@ interface KineticCenterpieceProps {
 }
 
 /**
- * Fixed WebGL 3D Interactive Mascot Stage:
- * - Volumetric Three.js Muse character with plush fur shells and soft studio lighting
- * - Drag 360° free rotation, mouse cursor tracking, Dance / 360° Spin / Love / Naughty moods
- * - Smooth 180° real 3D turn-around back-view dance ("ulta") when scrolling down
+ * Full-Viewport Fixed WebGL 3D Interactive Mascot Stage:
+ * - Renders edge-to-edge so Superman rocket flight never clips against a small box
+ * - Interactive hit proxy stays centered on the mascot so page links & mood buttons stay clickable
  */
 export function KineticCenterpiece({
   accentColor,
@@ -52,28 +51,24 @@ export function KineticCenterpiece({
       }}
     >
       <div
-        className="shaky-centerpiece-interactive"
+        aria-hidden="true"
+        className="muse-3d-floor-aura"
         style={{
-          transform: `scale(${scale.toFixed(3)})`,
+          backgroundColor: glowColor,
+          transform: `translate(-50%, 0) scale(${scale.toFixed(3)})`,
         }}
-      >
-        <div
-          aria-hidden="true"
-          className="muse-3d-floor-aura"
-          style={{backgroundColor: glowColor}}
-        />
+      />
 
-        <Mascot3DCanvas
-          accentColor={accentColor}
-          scrollProgress={scrollProgress}
-          mood={mood}
-          spinToken={spinToken}
-          isHovering={isHoverLove}
-          onHoverChange={setIsHoverLove}
-          onTap={onMascotTap}
-          onFastSwipe={onFastSwipe}
-        />
-      </div>
+      <Mascot3DCanvas
+        accentColor={accentColor}
+        scrollProgress={scrollProgress}
+        mood={mood}
+        spinToken={spinToken}
+        isHovering={isHoverLove}
+        onHoverChange={setIsHoverLove}
+        onTap={onMascotTap}
+        onFastSwipe={onFastSwipe}
+      />
     </div>
   );
 }

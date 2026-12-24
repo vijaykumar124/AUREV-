@@ -5,6 +5,7 @@ export type Mascot3DMood = 'dance' | 'love' | 'naughty';
 
 export interface Particle3DItem {
   mesh: THREE.Mesh;
+  kind: 'heart' | 'star' | 'spark' | 'flame' | 'smoke';
   active: boolean;
   age: number;
   maxAge: number;
@@ -18,6 +19,7 @@ export interface Particle3DItem {
 export interface AureveBot3DRig {
   root: THREE.Group;
   bodyPivot: THREE.Group;
+  bodyMesh: THREE.Mesh;
   danceEyesGroup: THREE.Group;
   eyePivotL: THREE.Group;
   eyePivotR: THREE.Group;
@@ -34,11 +36,33 @@ export interface AureveBot3DRig {
   thrusterMatL: THREE.MeshBasicMaterial;
   thrusterMatR: THREE.MeshBasicMaterial;
   backPackPivot: THREE.Group;
+  backPackHitMesh: THREE.Mesh;
+  packScreen: THREE.Mesh;
+  nozzleL: THREE.Mesh;
+  nozzleR: THREE.Mesh;
+  chargeRingSegments: THREE.Mesh[];
+  chargeRingMatActive: THREE.MeshBasicMaterial;
+  coreHeart: THREE.Mesh;
+  nozzleGlowMat: THREE.MeshStandardMaterial;
+  flamePivotL: THREE.Group;
+  flamePivotR: THREE.Group;
+  nozzleTipL: THREE.Object3D;
+  nozzleTipR: THREE.Object3D;
+  flameLight: THREE.PointLight;
   antennaPivot: THREE.Group;
   antennaOrbMat: THREE.MeshStandardMaterial;
   shadowDisc: THREE.Mesh;
   particlesGroup: THREE.Group;
+  exhaustGroup: THREE.Group;
   spawnBurst: (kind: 'heart' | 'star' | 'spark', count: number) => void;
+  spawnExhaustAtWorld: (
+    kind: 'flame' | 'smoke',
+    worldPos: THREE.Vector3,
+    worldDir: THREE.Vector3,
+    speed: number,
+  ) => void;
+  setChargeVisuals: (charge: number, hoveringBag: boolean, elapsed: number) => void;
+  setFlamePower: (power: number, elapsed: number) => void;
   updateParticles: (dt: number) => void;
   dispose: () => void;
 }
@@ -59,7 +83,6 @@ function clamp(v: number, min: number, max: number): number {
 function evalBodyRadiusAtY(y: number): number {
   const normY = clamp((y - BODY_CENTER_Y) / BODY_HALF_H, -0.995, 0.995);
   const sinT = Math.sqrt(Math.max(0, 1 - Math.pow(Math.abs(normY), 2.15)));
-  // Slight charming wider lower belly & cozy rounded top dome
   const eggBias = 1.0 - normY * 0.045;
   return BODY_RADIUS_X * sinT * eggBias;
 }
@@ -71,17 +94,15 @@ function evalFrontSurfaceZ(x: number, y: number): number {
   return nz * rx * BODY_Z_SQUASH;
 }
 
-/**
- * Builds guaranteed-outward-normal Lathe pill/egg body matching the sleek white silhouette.
- */
 function createBotBodyGeometry(THREE: ThreeModule): THREE.BufferGeometry {
   const points: THREE.Vector2[] = [];
   const steps = 64;
   for (let i = 0; i <= steps; i++) {
-    const theta = (i / steps) * Math.PI; // 0 = bottom pole -> PI = top crown
+    const theta = (i / steps) * Math.PI;
     const cosT = Math.cos(theta);
-    const yNorm = -cosT; // -1 bottom -> +1 top
-    const y = BODY_CENTER_Y + Math.sign(yNorm) * Math.pow(Math.abs(yNorm), 0.9) * BODY_HALF_H;
+    const yNorm = -cosT;
+    const y =
+      BODY_CENTER_Y + Math.sign(yNorm) * Math.pow(Math.abs(yNorm), 0.9) * BODY_HALF_H;
     const r = i === 0 || i === steps ? 0 : evalBodyRadiusAtY(y);
     points.push(new THREE.Vector2(r, y));
   }
@@ -91,9 +112,6 @@ function createBotBodyGeometry(THREE: ThreeModule): THREE.BufferGeometry {
   return geo;
 }
 
-/**
- * Builds curved 3D rounded-rectangle OLED visor glass & neon gradient rim hugging body curvature.
- */
 function createCurvedVisorParts(THREE: ThreeModule) {
   const centerY = 0.28;
   const halfW = 0.355;
@@ -111,12 +129,6 @@ function createCurvedVisorParts(THREE: ThreeModule) {
   shape.lineTo(-halfW, -halfH + cornerR);
   shape.absarc(-halfW + cornerR, -halfH + cornerR, cornerR, Math.PI, Math.PI * 1.5, false);
 
-  // Dark obsidian glass screen warped onto body front curvature
-  const glassGeo = new THREE.ShapeGeometry(shape, 18);
-  // Subdivide visor interior cleanly via triangulated grid projection:
-  // Use dense PlaneGrid projected into rounded-rect visor for silky smooth reflection!
-  glassGeo.dispose();
-
   const segX = 36;
   const segY = 24;
   const positions: number[] = [];
@@ -130,7 +142,6 @@ function createCurvedVisorParts(THREE: ThreeModule) {
       const tx = ix / segX;
       const lx = (tx - 0.5) * 2 * halfW;
 
-      // Clamp grid vertices cleanly into rounded-rectangle perimeter
       const ixBox = clamp(lx, -(halfW - cornerR), halfW - cornerR);
       const iyBox = clamp(ly, -(halfH - cornerR), halfH - cornerR);
       const dx = lx - ixBox;
@@ -176,7 +187,6 @@ function createCurvedVisorParts(THREE: ThreeModule) {
   visorGeo.setIndex(indices);
   visorGeo.computeVertexNormals();
 
-  // Continuous 3D Neon Cyan -> Pink Rim Tube tracing exact visor perimeter
   const rimPoints2D = shape.getSpacedPoints(80);
   const rimPts3D = rimPoints2D.slice(0, -1).map((p) => {
     const wy = centerY + p.y;
@@ -186,7 +196,6 @@ function createCurvedVisorParts(THREE: ThreeModule) {
   const rimCurve = new THREE.CatmullRomCurve3(rimPts3D, true);
   const rimGeo = new THREE.TubeGeometry(rimCurve, 96, 0.021, 14, true);
 
-  // Assign smooth vertex gradient: Electric Cyan (left) -> Soft Violet -> Hot Pink (right)
   const rPos = rimGeo.attributes.position;
   const colors = new Float32Array(rPos.count * 3);
   const cCyan = new THREE.Color('#00f0ff');
@@ -207,10 +216,6 @@ function createCurvedVisorParts(THREE: ThreeModule) {
   return {visorGeo, rimGeo};
 }
 
-/**
- * Generates high-resolution crisp curved chest logo texture ("A U R E V É")
- * plus dual-tone cyan-to-pink glowing chest bar texture.
- */
 function createChestBadgeTexture(THREE: ThreeModule): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 1024;
@@ -218,7 +223,6 @@ function createChestBadgeTexture(THREE: ThreeModule): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-  // Crisp bold studio display typography: A U R E V É
   ctx.fillStyle = '#181c28';
   ctx.font = '800 104px "Comfortaa", "Montserrat", "Segoe UI", sans-serif';
   ctx.textAlign = 'center';
@@ -230,7 +234,6 @@ function createChestBadgeTexture(THREE: ThreeModule): THREE.CanvasTexture {
     ctx.fillText(letters[i], startX + i * spacing, 138);
   }
 
-  // Sleek cyan-to-pink capsule accent bar directly below brand mark
   const barW = 330;
   const barH = 38;
   const barX = (canvas.width - barW) / 2;
@@ -250,9 +253,6 @@ function createChestBadgeTexture(THREE: ThreeModule): THREE.CanvasTexture {
   return tex;
 }
 
-/**
- * Projects a curved transparent decal strip flush onto front chest below the visor.
- */
 function createChestBadgeGeometry(THREE: ThreeModule): THREE.BufferGeometry {
   const segX = 28;
   const segY = 12;
@@ -296,9 +296,6 @@ function createChestBadgeGeometry(THREE: ThreeModule): THREE.BufferGeometry {
   return geo;
 }
 
-/**
- * Builds curved rounded C-shape toy arm (inspired by AUREVÉ robot reference) with capped ends.
- */
 function createToyArmGroup(
   THREE: ThreeModule,
   side: -1 | 1,
@@ -308,7 +305,6 @@ function createToyArmGroup(
 ): THREE.Group {
   const armGroup = new THREE.Group();
 
-  // Subtle dark graphite metallic shoulder ring
   const collarGeo = track(new THREE.SphereGeometry(0.095, 20, 16));
   const collar = new THREE.Mesh(collarGeo, jointMat);
   collar.scale.set(0.85, 0.95, 0.95);
@@ -327,7 +323,6 @@ function createToyArmGroup(
   tubeMesh.receiveShadow = true;
   armGroup.add(tubeMesh);
 
-  // Spherical dome caps at start and mitten hand tip for spotless smooth silhouette
   const capGeo = track(new THREE.SphereGeometry(radius, 18, 16));
   const capStart = new THREE.Mesh(capGeo, whiteMat);
   capStart.position.copy(p0);
@@ -416,11 +411,43 @@ function createContactShadowTexture(THREE: ThreeModule): THREE.CanvasTexture {
 }
 
 /**
+ * Builds a single 3-layer volumetric 3D rocket flame plume pointing down (-Y) from nozzle tip.
+ */
+function createRocketFlamePlume(
+  THREE: ThreeModule,
+  outerMat: THREE.MeshBasicMaterial,
+  midMat: THREE.MeshBasicMaterial,
+  coreMat: THREE.MeshBasicMaterial,
+  track: <T extends {dispose: () => void}>(x: T) => T,
+): THREE.Group {
+  const group = new THREE.Group();
+
+  // Outer roaring orange-red flame cone (apex pointing down -Y, base at y=0)
+  const outerGeo = track(new THREE.ConeGeometry(0.105, 0.64, 18));
+  outerGeo.rotateX(Math.PI);
+  outerGeo.translate(0, -0.32, 0);
+  const outerCone = new THREE.Mesh(outerGeo, outerMat);
+
+  const midGeo = track(new THREE.ConeGeometry(0.072, 0.44, 16));
+  midGeo.rotateX(Math.PI);
+  midGeo.translate(0, -0.22, 0);
+  const midCone = new THREE.Mesh(midGeo, midMat);
+
+  const coreGeo = track(new THREE.ConeGeometry(0.044, 0.27, 14));
+  coreGeo.rotateX(Math.PI);
+  coreGeo.translate(0, -0.135, 0);
+  const coreCone = new THREE.Mesh(coreGeo, coreMat);
+
+  group.add(outerCone, midCone, coreCone);
+  group.visible = false;
+  return group;
+}
+
+/**
  * Builds the sleek collectible-grade 3D AUREVÉ Toy Bot rig:
- * - Pearlescent ceramic pill body with outward-verified LatheGeometry
- * - Curved black OLED glass visor + neon cyan-to-pink glowing rim
- * - Animated 3D cyan LED eyes, neon pink heart eyes, winking :P tongue
- * - Curved AUREVÉ chest badge & LED bar, C-arms, capsule legs, and rear thruster backpack
+ * - Pearlescent ceramic pill body, curved black OLED visor, cyan/heart/naughty eyes
+ * - Rear booster rocket backpack with interactive collider, radial 3D charge gauge,
+ *   twin volumetric 3D rocket flame plumes, and fiery exhaust particle simulation
  */
 export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
   const disposables: Array<{dispose: () => void}> = [];
@@ -429,7 +456,6 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
     return item;
   };
 
-  // Studio-grade collectible vinyl & porcelain materials
   const whiteCeramicMat = track(
     new THREE.MeshPhysicalMaterial({
       color: 0xf7f9fd,
@@ -474,6 +500,15 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
   );
 
   const cyanLedMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x00f7ff,
+      emissive: 0x00e5ff,
+      emissiveIntensity: 1.35,
+      roughness: 0.15,
+    }),
+  );
+
+  const nozzleGlowMat = track(
     new THREE.MeshStandardMaterial({
       color: 0x00f7ff,
       emissive: 0x00e5ff,
@@ -532,12 +567,11 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
   const rimMesh = new THREE.Mesh(rimGeo, rimMat);
   bodyPivot.add(visorMesh, rimMesh);
 
-  // Facial overlay placement just in front of curved OLED glass
   const eyeX = 0.138;
   const eyeY = 0.285;
   const eyeZ = evalFrontSurfaceZ(eyeX, eyeY) + 0.026;
 
-  // Dance Mode: Glowing 3D Cyan Capsule Eyes
+  // Dance Mode Eyes
   const danceEyesGroup = new THREE.Group();
   const eyeCapGeo = track(new THREE.CapsuleGeometry(0.044, 0.048, 12, 20));
 
@@ -556,7 +590,7 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
   danceEyesGroup.add(eyePivotL, eyePivotR);
   bodyPivot.add(danceEyesGroup);
 
-  // Love Mode: Neon Pink 3D Extruded Heart Eyes + Glow Blush Bars
+  // Love Mode Eyes
   const loveEyesGroup = new THREE.Group();
   const heartEyeGeo = track(createHeartGeometry(THREE, 0.125, 0.22));
   const loveEyeL = new THREE.Mesh(heartEyeGeo, pinkHeartMat);
@@ -580,7 +614,7 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
   loveEyesGroup.visible = false;
   bodyPivot.add(loveEyesGroup);
 
-  // Naughty Mode: Cyan Winking Chevron (>), Sly Right Eye, Smirk & Sticking-Out 3D Pink Tongue
+  // Naughty Mode Face
   const naughtyGroup = new THREE.Group();
   const winkCurve = new THREE.QuadraticBezierCurve3(
     new THREE.Vector3(-0.044, -0.028, 0),
@@ -637,7 +671,7 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
   );
   bodyPivot.add(armPivotR);
 
-  // 5. Sleek Capsule Pill Legs + Glowing Cyan Thruster Pads
+  // 5. Capsule Pill Legs + Hover Thruster Pads
   const hipSocketGeo = track(new THREE.SphereGeometry(0.092, 18, 16));
   const legCapGeo = track(new THREE.CapsuleGeometry(0.104, 0.22, 14, 24));
   const thrusterGeo = track(new THREE.CylinderGeometry(0.082, 0.095, 0.022, 24));
@@ -671,7 +705,7 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
   legPivotR.add(hipR, legMeshR, thrustR);
   bodyPivot.add(legPivotR);
 
-  // 6. Top Head Bobbing Antenna + Glowing Orb (adds silhouette cuteness front & back!)
+  // 6. Top Head Bobbing Antenna + Glowing Orb
   const antennaPivot = new THREE.Group();
   antennaPivot.position.set(0, 0.76, -0.02);
   const stemGeo = track(new THREE.CylinderGeometry(0.018, 0.028, 0.17, 14));
@@ -691,12 +725,11 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
   antennaPivot.add(stemMesh, orbMesh);
   bodyPivot.add(antennaPivot);
 
-  // 7. Rear Sleek Booster Backpack (Detailed Hero Back for 180° Scroll Ulta Dance & 360° Spin!)
+  // 7. Rear Booster Rocket Backpack + Hit Collider + Radial Charge Ring + Fire Plumes
   const backPackPivot = new THREE.Group();
   const backZ = -evalFrontSurfaceZ(0, 0.05);
   backPackPivot.position.set(0, 0.06, backZ + 0.04);
 
-  // Rounded capsule cover on backpack so there are no sharp box edges
   const packCapGeo = track(new THREE.CapsuleGeometry(0.21, 0.18, 12, 24));
   const packCap = new THREE.Mesh(packCapGeo, whiteCeramicMat);
   packCap.scale.set(1.08, 1, 0.46);
@@ -713,31 +746,135 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
   coreHeart.position.set(0, 0.04, -0.175);
   coreHeart.rotation.y = Math.PI;
 
-  // Twin side mini thruster nozzles with glowing cyan tips
+  // Generous invisible collider box covering backpack & twin nozzles for smooth Raycaster hold
+  const hitBoxGeo = track(new THREE.BoxGeometry(0.68, 0.78, 0.42));
+  const hitBoxMat = track(
+    new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    }),
+  );
+  const backPackHitMesh = new THREE.Mesh(hitBoxGeo, hitBoxMat);
+  backPackHitMesh.position.set(0, -0.04, -0.14);
+
+  // 12-segment glowing 3D charge gauge ring framing the rocket backpack screen
+  const chargeSegCount = 12;
+  const chargeRingSegments: THREE.Mesh[] = [];
+  const segGeo = track(new THREE.CapsuleGeometry(0.015, 0.035, 6, 10));
+  const chargeRingMatDim = track(
+    new THREE.MeshBasicMaterial({
+      color: 0x394561,
+      transparent: true,
+      opacity: 0.45,
+    }),
+  );
+  const chargeRingMatActive = track(
+    new THREE.MeshBasicMaterial({
+      color: 0xffb700,
+    }),
+  );
+
+  for (let i = 0; i < chargeSegCount; i++) {
+    const ang = Math.PI / 2 - (i / chargeSegCount) * Math.PI * 2;
+    const rX = 0.21;
+    const rY = 0.24;
+    const seg = new THREE.Mesh(segGeo, chargeRingMatDim);
+    seg.position.set(Math.cos(ang) * rX, 0.03 + Math.sin(ang) * rY, -0.165);
+    seg.rotation.z = ang;
+    seg.visible = false;
+    chargeRingSegments.push(seg);
+    backPackPivot.add(seg);
+  }
+
+  // Twin side thruster nozzles with glowing lips
   const nozzleGeo = track(new THREE.CylinderGeometry(0.055, 0.072, 0.14, 18));
   const glowRingGeo = track(new THREE.CylinderGeometry(0.06, 0.06, 0.03, 18));
   const nozzleL = new THREE.Mesh(nozzleGeo, jointGraphiteMat);
   nozzleL.position.set(-0.14, -0.22, -0.08);
   nozzleL.rotation.x = 0.25;
-  const nozzleGlowL = new THREE.Mesh(glowRingGeo, cyanLedMat);
+  const nozzleGlowL = new THREE.Mesh(glowRingGeo, nozzleGlowMat);
   nozzleGlowL.position.set(-0.14, -0.29, -0.1);
   nozzleGlowL.rotation.x = 0.25;
 
   const nozzleR = new THREE.Mesh(nozzleGeo, jointGraphiteMat);
   nozzleR.position.set(0.14, -0.22, -0.08);
   nozzleR.rotation.x = 0.25;
-  const nozzleGlowR = new THREE.Mesh(glowRingGeo, cyanLedMat);
+  const nozzleGlowR = new THREE.Mesh(glowRingGeo, nozzleGlowMat);
   nozzleGlowR.position.set(0.14, -0.29, -0.1);
   nozzleGlowR.rotation.x = 0.25;
+
+  // Volumetric 3D Fire Plumes attached at nozzle mouths!
+  const flameOuterMat = track(
+    new THREE.MeshBasicMaterial({
+      color: 0xff3b00,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  const flameMidMat = track(
+    new THREE.MeshBasicMaterial({
+      color: 0xff9d00,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  const flameCoreMat = track(
+    new THREE.MeshBasicMaterial({
+      color: 0xfff8b5,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+
+  const flamePivotL = createRocketFlamePlume(
+    THREE,
+    flameOuterMat,
+    flameMidMat,
+    flameCoreMat,
+    track,
+  );
+  flamePivotL.position.set(-0.14, -0.295, -0.105);
+  flamePivotL.rotation.x = 0.25;
+
+  const flamePivotR = createRocketFlamePlume(
+    THREE,
+    flameOuterMat,
+    flameMidMat,
+    flameCoreMat,
+    track,
+  );
+  flamePivotR.position.set(0.14, -0.295, -0.105);
+  flamePivotR.rotation.x = 0.25;
+
+  const nozzleTipL = new THREE.Object3D();
+  nozzleTipL.position.set(-0.14, -0.34, -0.12);
+  const nozzleTipR = new THREE.Object3D();
+  nozzleTipR.position.set(0.14, -0.34, -0.12);
+
+  const flameLight = new THREE.PointLight(0xff7300, 0, 6);
+  flameLight.position.set(0, -0.45, -0.22);
 
   backPackPivot.add(
     packCap,
     packScreen,
     coreHeart,
+    backPackHitMesh,
     nozzleL,
     nozzleGlowL,
     nozzleR,
     nozzleGlowR,
+    flamePivotL,
+    flamePivotR,
+    nozzleTipL,
+    nozzleTipR,
+    flameLight,
   );
   bodyPivot.add(backPackPivot);
 
@@ -757,13 +894,15 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
   shadowDisc.position.set(0, -1.03, 0);
   root.add(shadowDisc);
 
-  // 9. Real 3D Particle Pool (Floating Hearts, Stars, Sparkles)
+  // 9. Real 3D Particle Pool (Hearts, Stars, Sparkles + Roaring Fire & Smoke Exhaust!)
   const particlesGroup = new THREE.Group();
   root.add(particlesGroup);
 
   const heartPartGeo = track(createHeartGeometry(THREE, 0.14, 0.2));
   const starPartGeo = track(createSparkStarGeometry(THREE, 0.15));
   const sparkPartGeo = track(new THREE.OctahedronGeometry(0.075, 0));
+  const emberGeo = track(new THREE.IcosahedronGeometry(0.075, 1));
+  const smokeGeo = track(new THREE.DodecahedronGeometry(0.095, 1));
 
   const particleMaterials = {
     heart: track(
@@ -793,10 +932,28 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
         clearcoat: 0.9,
       }),
     ),
+    flame: track(
+      new THREE.MeshBasicMaterial({
+        color: 0xff8a00,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    ),
+    smoke: track(
+      new THREE.MeshBasicMaterial({
+        color: 0xffdfad,
+        transparent: true,
+        opacity: 0.45,
+        depthWrite: false,
+      }),
+    ),
   };
 
   const particleItems: Particle3DItem[] = [];
-  for (let i = 0; i < 24; i++) {
+  // First 18 slots for interactive hearts/stars/sparks inside root space
+  for (let i = 0; i < 18; i++) {
     const kind = i % 3 === 0 ? 'heart' : i % 3 === 1 ? 'star' : 'spark';
     const mesh = new THREE.Mesh(
       kind === 'heart'
@@ -810,6 +967,7 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
     particlesGroup.add(mesh);
     particleItems.push({
       mesh,
+      kind,
       active: false,
       age: 0,
       maxAge: 1.4,
@@ -821,12 +979,36 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
     });
   }
 
-  let nextSlot = 0;
+  // Next 44 slots for independent world-space rocket exhaust fire embers & smoke puffs
+  const exhaustGroup = new THREE.Group();
+  for (let i = 0; i < 44; i++) {
+    const kind = i % 4 === 0 ? 'smoke' : 'flame';
+    const mesh = new THREE.Mesh(
+      kind === 'smoke' ? smokeGeo : emberGeo,
+      particleMaterials[kind],
+    );
+    mesh.visible = false;
+    exhaustGroup.add(mesh);
+    particleItems.push({
+      mesh,
+      kind,
+      active: false,
+      age: 0,
+      maxAge: 0.55,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      spinSpeed: 4,
+      baseScale: 1,
+    });
+  }
+
+  let nextMoodSlot = 0;
   const spawnBurst = (kind: 'heart' | 'star' | 'spark', count: number) => {
     const startIdx = kind === 'heart' ? 0 : kind === 'star' ? 1 : 2;
     let spawned = 0;
-    for (let step = 0; step < particleItems.length && spawned < count; step++) {
-      const idx = (nextSlot + step) % particleItems.length;
+    for (let step = 0; step < 18 && spawned < count; step++) {
+      const idx = (nextMoodSlot + step) % 18;
       if (idx % 3 !== startIdx) continue;
       const item = particleItems[idx];
       const ang = Math.random() * Math.PI * 2;
@@ -848,7 +1030,103 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
       item.mesh.visible = true;
       spawned++;
     }
-    nextSlot = (nextSlot + 5) % particleItems.length;
+    nextMoodSlot = (nextMoodSlot + 5) % 18;
+  };
+
+  let nextExhaustSlot = 18;
+  const spawnExhaustAtWorld = (
+    kind: 'flame' | 'smoke',
+    worldPos: THREE.Vector3,
+    worldDir: THREE.Vector3,
+    speed: number,
+  ) => {
+    for (let tries = 0; tries < 44; tries++) {
+      const idx = 18 + ((nextExhaustSlot - 18 + tries) % 44);
+      const item = particleItems[idx];
+      if (item.kind !== kind) continue;
+      nextExhaustSlot = 18 + ((idx - 18 + 1) % 44);
+
+      const spread = kind === 'smoke' ? 0.52 : 0.36;
+      item.active = true;
+      item.age = 0;
+      item.maxAge = kind === 'smoke' ? 0.65 + Math.random() * 0.3 : 0.3 + Math.random() * 0.22;
+      item.mesh.position.copy(worldPos);
+      item.vx = worldDir.x * speed + (Math.random() - 0.5) * spread;
+      item.vy = worldDir.y * speed + (Math.random() - 0.5) * spread;
+      item.vz = worldDir.z * speed + (Math.random() - 0.5) * spread;
+      item.spinSpeed = (Math.random() - 0.5) * 10;
+      item.baseScale =
+        kind === 'smoke'
+          ? 0.58 + Math.random() * 0.48
+          : 0.78 + Math.random() * 0.68;
+      item.mesh.visible = true;
+      break;
+    }
+  };
+
+  const colorGold = new THREE.Color(0xffbf00);
+  const colorFlame = new THREE.Color(0xff5900);
+  const colorCyan = new THREE.Color(0x00e5ff);
+  const tempColor = new THREE.Color();
+
+  const setChargeVisuals = (
+    charge: number,
+    hoveringBag: boolean,
+    elapsed: number,
+  ) => {
+    const showGauge = charge > 0.01;
+    const filledCount = Math.round(charge * chargeSegCount);
+    tempColor.lerpColors(colorCyan, colorFlame, charge);
+
+    chargeRingMatActive.color.copy(charge > 0.75 ? colorGold : tempColor);
+
+    for (let i = 0; i < chargeSegCount; i++) {
+      const seg = chargeRingSegments[i];
+      seg.visible = showGauge;
+      if (showGauge) {
+        seg.material = i < filledCount ? chargeRingMatActive : chargeRingMatDim;
+        const pulse = i < filledCount ? 1 + Math.sin(elapsed * 20 + i) * 0.14 : 0.85;
+        seg.scale.setScalar(pulse);
+      }
+    }
+
+    if (charge > 0.01) {
+      nozzleGlowMat.color.lerpColors(colorCyan, colorFlame, charge);
+      nozzleGlowMat.emissive.lerpColors(colorCyan, colorFlame, charge);
+      nozzleGlowMat.emissiveIntensity = 1.4 + charge * 1.4;
+      coreHeart.scale.setScalar(1 + charge * 0.28 + Math.sin(elapsed * 18) * 0.1);
+    } else if (hoveringBag) {
+      nozzleGlowMat.color.copy(colorGold);
+      nozzleGlowMat.emissive.copy(colorGold);
+      nozzleGlowMat.emissiveIntensity = 1.85;
+      coreHeart.scale.setScalar(1.12 + Math.sin(elapsed * 7) * 0.06);
+    } else {
+      nozzleGlowMat.color.copy(colorCyan);
+      nozzleGlowMat.emissive.copy(colorCyan);
+      nozzleGlowMat.emissiveIntensity = 1.35;
+      coreHeart.scale.setScalar(1);
+    }
+  };
+
+  const setFlamePower = (power: number, elapsed: number) => {
+    const active = power > 0.02;
+    flamePivotL.visible = active;
+    flamePivotR.visible = active;
+    flameLight.intensity = active ? power * 4.2 + Math.sin(elapsed * 45) * 0.45 : 0;
+
+    if (!active) return;
+
+    const flickerL =
+      0.85 + Math.sin(elapsed * 42) * 0.16 + Math.cos(elapsed * 67) * 0.1;
+    const flickerR =
+      0.85 + Math.cos(elapsed * 46) * 0.16 + Math.sin(elapsed * 61) * 0.1;
+
+    const lenL = clamp(power * 1.25 * flickerL, 0.12, 1.55);
+    const lenR = clamp(power * 1.25 * flickerR, 0.12, 1.55);
+    const rad = clamp(0.62 + power * 0.48, 0.45, 1.2);
+
+    flamePivotL.scale.set(rad, lenL, rad);
+    flamePivotR.scale.set(rad, lenR, rad);
   };
 
   const updateParticles = (dt: number) => {
@@ -867,11 +1145,19 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
       item.mesh.rotation.y += item.spinSpeed * dt;
       item.mesh.rotation.z = Math.sin(item.age * 5) * 0.22;
 
-      const s =
-        p < 0.22
-          ? (p / 0.22) * item.baseScale
-          : (1 - (p - 0.22) / 0.78) * item.baseScale;
-      item.mesh.scale.setScalar(Math.max(0.01, s));
+      if (item.kind === 'flame') {
+        const s = (1 - p * 0.85) * item.baseScale;
+        item.mesh.scale.setScalar(Math.max(0.01, s));
+      } else if (item.kind === 'smoke') {
+        const s = (0.5 + p * 1.35) * item.baseScale;
+        item.mesh.scale.setScalar(Math.max(0.01, s));
+      } else {
+        const s =
+          p < 0.22
+            ? (p / 0.22) * item.baseScale
+            : (1 - (p - 0.22) / 0.78) * item.baseScale;
+        item.mesh.scale.setScalar(Math.max(0.01, s));
+      }
     }
   };
 
@@ -884,6 +1170,7 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
   return {
     root,
     bodyPivot,
+    bodyMesh,
     danceEyesGroup,
     eyePivotL,
     eyePivotR,
@@ -900,11 +1187,28 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
     thrusterMatL,
     thrusterMatR,
     backPackPivot,
+    backPackHitMesh,
+    packScreen,
+    nozzleL,
+    nozzleR,
+    chargeRingSegments,
+    chargeRingMatActive,
+    coreHeart,
+    nozzleGlowMat,
+    flamePivotL,
+    flamePivotR,
+    nozzleTipL,
+    nozzleTipR,
+    flameLight,
     antennaPivot,
     antennaOrbMat,
     shadowDisc,
     particlesGroup,
+    exhaustGroup,
     spawnBurst,
+    spawnExhaustAtWorld,
+    setChargeVisuals,
+    setFlamePower,
     updateParticles,
     dispose,
   };
