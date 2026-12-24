@@ -587,8 +587,9 @@ export function Mascot3DCanvas({
 
           if (isTeaseNaughty) {
             rig.tonguePivot.scale.setScalar(1.32);
-            rig.tonguePivot.rotation.z = Math.sin(elapsed * 26) * 0.45;
-            rig.tonguePivot.rotation.x = 0.22 + Math.sin(elapsed * 14) * 0.14;
+            rig.tonguePivot.rotation.z = Math.sin(anim.teaseTime * 8.5) * 0.36;
+            rig.tonguePivot.rotation.x =
+              0.2 + Math.sin(anim.teaseTime * 5.2) * 0.12;
           } else {
             rig.tonguePivot.scale.setScalar(1);
           }
@@ -877,10 +878,10 @@ export function Mascot3DCanvas({
           } else if (anim.grabPhase === 'teasing') {
             // Reached home -> puts both hands up on head, sticks tongue out (:P), and jumps teasingly!
             anim.teaseTime += dt;
-            const p = clamp(anim.teaseTime / 2.4, 0, 1);
+            const p = clamp(anim.teaseTime / 3.6, 0, 1);
             const poseBlend = Math.min(
-              smoothstep(0, 0.15, p),
-              smoothstep(1.0, 0.85, p),
+              smoothstep(0, 0.12, p),
+              smoothstep(1.0, 0.88, p),
             );
 
             shoulderX = THREE.MathUtils.lerp(0.62, 0.56, poseBlend);
@@ -891,18 +892,20 @@ export function Mascot3DCanvas({
             armYL = 2.9 * poseBlend;
             armYR = -2.9 * poseBlend;
             armZL =
-              -2.45 * poseBlend + Math.sin(elapsed * 18) * 0.14 * poseBlend;
+              -2.45 * poseBlend +
+              Math.sin(anim.teaseTime * 7.0) * 0.14 * poseBlend;
             armZR =
-              2.45 * poseBlend - Math.cos(elapsed * 18) * 0.14 * poseBlend;
+              2.45 * poseBlend -
+              Math.cos(anim.teaseTime * 7.0) * 0.14 * poseBlend;
 
-            const hop = Math.abs(Math.sin(elapsed * 13.5));
-            posY = hop * 0.42;
-            scaleY = 0.93 + hop * 0.14;
-            scaleXZ = 1.04 - hop * 0.06;
-            tiltZ = Math.sin(elapsed * 7.5) * 0.15;
-            legXL = hop * 0.45;
-            legXR = hop * 0.45;
-            antennaZ = Math.sin(elapsed * 16) * 0.24;
+            const hop = Math.abs(Math.sin(anim.teaseTime * 5.8));
+            posY = hop * 0.4;
+            scaleY = 0.93 + hop * 0.13;
+            scaleXZ = 1.04 - hop * 0.055;
+            tiltZ = Math.sin(anim.teaseTime * 3.8) * 0.14;
+            legXL = hop * 0.42;
+            legXR = hop * 0.42;
+            antennaZ = Math.sin(anim.teaseTime * 6.5) * 0.22;
 
             rig.root.position.set(0, 0, 0);
             idleEuler.set(0, currentScrollYaw + anim.dragYaw, tiltZ);
