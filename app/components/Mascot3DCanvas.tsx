@@ -7,7 +7,7 @@ import {
 } from '~/lib/aureveBot3d';
 
 type RocketPhase = 'idle' | 'charging' | 'flying' | 'landing';
-type GrabPhase = 'none' | 'grabbed' | 'falling' | 'crashed';
+type GrabPhase = 'none' | 'grabbed' | 'falling' | 'crashed' | 'walking';
 type HitTarget = 'antenna' | 'bag' | 'body' | 'none';
 
 interface HudSnapshot {
@@ -143,6 +143,7 @@ export function Mascot3DCanvas({
     crashSide: 1,
     crashImpact: 1,
     painBurstTimer: 0,
+    walkYaw: 0,
   });
 
   const hitClassifyRef = useRef<(clientX: number, clientY: number) => HitTarget>(
@@ -453,7 +454,7 @@ export function Mascot3DCanvas({
           // Hover hit-target detection (bag vs top antenna orb)
           if (
             anim.rocketPhase === 'idle' &&
-            anim.grabPhase === 'none' &&
+            (anim.grabPhase === 'none' || anim.grabPhase === 'walking') &&
             !anim.dragging
           ) {
             anim.hoverTarget = classifyHit(anim.rawClientX, anim.rawClientY);
@@ -576,9 +577,11 @@ export function Mascot3DCanvas({
           }
 
           const eyeOffX =
-            anim.rocketPhase === 'idle' && anim.grabPhase === 'none'
-              ? anim.pointerX * 0.022
-              : 0;
+            anim.grabPhase === 'walking'
+              ? -Math.sign(anim.restingX) * 0.024
+              : anim.rocketPhase === 'idle' && anim.grabPhase === 'none'
+                ? anim.pointerX * 0.022
+                : 0;
           const eyeOffY =
             anim.rocketPhase === 'charging'
               ? -0.015
@@ -782,12 +785,61 @@ export function Mascot3DCanvas({
             rig.bodyPivot.scale.set(scaleXZ, scaleY, scaleXZ);
 
             if (p >= 1) {
-              anim.grabPhase = 'none';
               anim.botX = anim.restingX;
               anim.botY = 0;
               anim.swingZ = 0;
               anim.swingVelZ = 0;
+              anim.walkYaw = 0;
+              anim.grabPhase = Math.abs(anim.restingX) > 0.04 ? 'walking' : 'none';
+              if (anim.grabPhase === 'none') {
+                anim.restingX = 0;
+              }
             }
+          } else if (anim.grabPhase === 'walking') {
+            // Walk step-by-step back home (x = 0) after recovering from floor crash!
+            const distToHome = -anim.restingX;
+            const walkDir = Math.sign(distToHome);
+            const absDist = Math.abs(distToHome);
+
+            if (absDist <= 0.025) {
+              anim.restingX = 0;
+              anim.botX = 0;
+              anim.walkYaw = 0;
+              anim.grabPhase = 'none';
+              anim.jumpTimer = 0.45;
+              anim.jumpStrength = 0.22;
+              rig.spawnBurst('spark', 5);
+            } else {
+              const stepDist = Math.min(absDist, 0.95 * dt);
+              anim.restingX += walkDir * stepDist;
+              anim.botX = anim.restingX;
+
+              const arriveBlend = clamp(absDist / 0.3, 0, 1);
+              const desiredWalkYaw = walkDir * 0.92 * arriveBlend;
+              anim.walkYaw += (desiredWalkYaw - anim.walkYaw) * Math.min(1, dt * 7);
+
+              const stride = elapsed * 12.5;
+              const s = Math.sin(stride);
+              const stepLift = Math.abs(s);
+
+              posY = stepLift * 0.09;
+              tiltZ = s * 0.11;
+              tiltX = 0.06;
+              legXL = s * 0.62;
+              legXR = -s * 0.62;
+              armXL = -s * 0.45;
+              armXR = s * 0.45;
+              armZL = -0.32;
+              armZR = 0.32;
+              antennaZ = -s * 0.18;
+              antennaX = -0.14;
+            }
+
+            rig.root.position.set(anim.restingX, 0, 0);
+            idleEuler.set(tiltX, currentScrollYaw + anim.walkYaw + anim.dragYaw, tiltZ);
+            rig.bodyPivot.quaternion.setFromEuler(idleEuler);
+            rig.bodyPivot.position.set(0, posY, 0);
+            rig.bodyPivot.scale.setScalar(1);
           } else if (anim.rocketPhase === 'charging') {
             wasLanding = false;
             anim.chargeAmount = clamp(anim.chargeAmount + dt / 1.35, 0, 1);
@@ -1215,6 +1267,7 @@ export function Mascot3DCanvas({
       dragSessionRef.current.holdTimer = window.setTimeout(() => {
         const s = dragSessionRef.current;
         if (s.active && s.hitTarget === 'bag' && s.movedPx < 14) {
+          anim.grabPhase = 'none';
           anim.rocketPhase = 'charging';
           anim.chargeHoldActive = true;
           anim.chargeAmount = 0.08;
@@ -1348,24 +1401,26 @@ export function Mascot3DCanvas({
         ? '😵 WHOAA— WATCH OUT BELOW!!'
         : hud.grabPhase === 'crashed'
           ? '💫 SPLAT! *DIZZY ON GROUND*'
-          : hud.rocketPhase === 'charging'
-            ? `⚡ CHARGING ROCKET ${hud.pct}% · RELEASE!`
-            : hud.rocketPhase === 'flying'
-              ? hud.pct <= 20
-                ? `⚠️ LOW GAS ${hud.pct}% · LANDING...`
-                : `🚀 SUPERMAN FLIGHT · GAS ${hud.pct}%`
-              : hud.hoverTarget === 'antenna'
-                ? '🤏 DRAG ANTENNA TO PICK UP!'
-                : hud.hoverTarget === 'bag'
-                  ? '🔥 HOLD BAG TO CHARGE ROCKET!'
-                  : '3D · DRAG ORB TO LIFT · HOLD BAG TO FLY';
+          : hud.grabPhase === 'walking'
+            ? '🚶 WALKING BACK HOME...'
+            : hud.rocketPhase === 'charging'
+              ? `⚡ CHARGING ROCKET ${hud.pct}% · RELEASE!`
+              : hud.rocketPhase === 'flying'
+                ? hud.pct <= 20
+                  ? `⚠️ LOW GAS ${hud.pct}% · LANDING...`
+                  : `🚀 SUPERMAN FLIGHT · GAS ${hud.pct}%`
+                : hud.hoverTarget === 'antenna'
+                  ? '🤏 DRAG ANTENNA TO PICK UP!'
+                  : hud.hoverTarget === 'bag'
+                    ? '🔥 HOLD BAG TO CHARGE ROCKET!'
+                    : '3D · DRAG ORB TO LIFT · HOLD BAG TO FLY';
 
   const badgeStateClass =
     hud.grabPhase === 'grabbed' || hud.grabPhase === 'falling'
       ? 'is-pain-active'
       : hud.grabPhase === 'crashed' || hud.hoverTarget === 'bag'
         ? 'is-bag-hover'
-        : hud.hoverTarget === 'antenna'
+        : hud.grabPhase === 'walking' || hud.hoverTarget === 'antenna'
           ? 'is-antenna-hover'
           : hud.rocketPhase === 'charging' || hud.rocketPhase === 'flying'
             ? 'is-rocket-active'
@@ -1422,8 +1477,9 @@ export function Mascot3DCanvas({
         className={`muse-3d-badge ${badgeStateClass}`}
         aria-hidden="true"
         style={{
+          left: `clamp(150px, calc(50% + ${hud.screenX}px), calc(100vw - 150px))`,
           top: `clamp(76px, calc(50% - 255px + ${hud.screenY}px), calc(100vh - 90px))`,
-          transform: `translate(calc(-50% + ${clamp(hud.screenX, -380, 380)}px), 0)`,
+          transform: 'translateX(-50%)',
         }}
       >
         <span>{badgeLabel}</span>
