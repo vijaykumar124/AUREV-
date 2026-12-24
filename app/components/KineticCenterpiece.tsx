@@ -16,8 +16,8 @@ interface KineticCenterpieceProps {
 
 /**
  * Full-Viewport Fixed WebGL 3D Interactive Mascot Stage:
- * - Renders edge-to-edge so Superman rocket flight never clips against a small box
- * - Interactive hit proxy stays centered on the mascot so page links & mood buttons stay clickable
+ * - Renders edge-to-edge for Superman flight & antenna drop anywhere on ground
+ * - Syncs floor aura, hit-proxy, and HUD pill dynamically with robot's screen position
  */
 export function KineticCenterpiece({
   accentColor,
@@ -34,7 +34,6 @@ export function KineticCenterpiece({
   const activeMood: MascotMood =
     isHoverLove && mood === 'dance' ? 'love' : mood;
 
-  const scale = 1 - Math.min(1, Math.max(0, scrollProgress)) * 0.25;
   const glowColor =
     activeMood === 'love'
       ? '#ff4791'
@@ -50,17 +49,9 @@ export function KineticCenterpiece({
         pointerEvents: visible ? undefined : 'none',
       }}
     >
-      <div
-        aria-hidden="true"
-        className="muse-3d-floor-aura"
-        style={{
-          backgroundColor: glowColor,
-          transform: `translate(-50%, 0) scale(${scale.toFixed(3)})`,
-        }}
-      />
-
       <Mascot3DCanvas
         accentColor={accentColor}
+        glowColor={glowColor}
         scrollProgress={scrollProgress}
         mood={mood}
         spinToken={spinToken}

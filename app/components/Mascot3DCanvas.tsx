@@ -7,15 +7,21 @@ import {
 } from '~/lib/aureveBot3d';
 
 type RocketPhase = 'idle' | 'charging' | 'flying' | 'landing';
+type GrabPhase = 'none' | 'grabbed' | 'falling' | 'crashed';
+type HitTarget = 'antenna' | 'bag' | 'body' | 'none';
 
 interface HudSnapshot {
-  phase: RocketPhase;
+  rocketPhase: RocketPhase;
+  grabPhase: GrabPhase;
   pct: number;
-  hoveringBag: boolean;
+  hoverTarget: HitTarget;
+  screenX: number;
+  screenY: number;
 }
 
 interface Mascot3DCanvasProps {
   accentColor: string;
+  glowColor: string;
   scrollProgress: number;
   mood: Mascot3DMood;
   spinToken: number;
@@ -34,10 +40,6 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/**
- * Computes closed cinematic 3D Superman flight loop centered at (0,0,0),
- * launching straight upward at u=0 and swooping across screen before gliding home at u=1.
- */
 function evalSupermanFlightPos(
   u: number,
   maxX: number,
@@ -53,13 +55,14 @@ function evalSupermanFlightPos(
 
 /**
  * Interactive WebGL Three.js 3D AUREVÉ Toy Bot Canvas:
- * - Full-viewport aerial canvas so Superman rocket flight soars edge-to-edge unclipped
- * - Long-press Raycaster on rear rocket backpack charges radial ring & pre-ignites flames
- * - Releasing hold blasts twin rocket flames and zooms AUREVÉ in Superman pose across viewport
- * - When rocket gas runs empty, gracefully glides back to resting position & dance
+ * - Pinch & drag the top antenna orb to lift AUREVÉ anywhere across the screen in pain
+ * - Releasing drops AUREVÉ under real gravity, crashing dazed onto the ground wherever dropped
+ * - Hold rear backpack to charge twin-thruster Superman flight across the viewport
+ * - Supports 360° body drag, scroll-driven back-view ulta dance, and Dance/Love/Naughty moods
  */
 export function Mascot3DCanvas({
   accentColor,
+  glowColor,
   scrollProgress,
   mood,
   spinToken,
@@ -72,9 +75,12 @@ export function Mascot3DCanvas({
   const [webglReady, setWebglReady] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [hud, setHud] = useState<HudSnapshot>({
-    phase: 'idle',
+    rocketPhase: 'idle',
+    grabPhase: 'none',
     pct: 0,
-    hoveringBag: false,
+    hoverTarget: 'none',
+    screenX: 0,
+    screenY: 0,
   });
 
   const stateRef = useRef({
@@ -113,34 +119,52 @@ export function Mascot3DCanvas({
 
     // Rocket Pack State Machine
     rocketPhase: 'idle' as RocketPhase,
-    hoveringBag: false,
+    hoverTarget: 'none' as HitTarget,
     chargeHoldActive: false,
     chargeAmount: 0,
     flightTime: 0,
     flightDuration: 4.0,
     landingTime: 0,
     exhaustAccum: 0,
+
+    // Antenna Lift / Gravity Fall / Floor Crash State Machine
+    grabPhase: 'none' as GrabPhase,
+    restingX: 0,
+    botX: 0,
+    botY: 0,
+    velX: 0,
+    velY: 0,
+    targetGrabX: 0,
+    targetGrabY: 0,
+    prevGrabTargetX: 0,
+    swingZ: 0,
+    swingVelZ: 0,
+    crashTime: 0,
+    crashSide: 1,
+    crashImpact: 1,
+    painBurstTimer: 0,
   });
 
-  // Expose live Raycaster check handle populated once WebGL initializes
-  const rayCheckRef = useRef<(clientX: number, clientY: number) => boolean>(
-    () => false,
+  const hitClassifyRef = useRef<(clientX: number, clientY: number) => HitTarget>(
+    () => 'none',
   );
+  const unprojectAntennaTargetRef = useRef<
+    (clientX: number, clientY: number, heroScale: number) => {x: number; y: number}
+  >(() => ({x: 0, y: 0}));
 
-  // Queue 360° spin
   const prevSpinTokenRef = useRef(spinToken);
   useEffect(() => {
     if (spinToken === prevSpinTokenRef.current) return;
     prevSpinTokenRef.current = spinToken;
-    if (animRef.current.rocketPhase === 'idle') {
-      animRef.current.spinRemaining += Math.PI * 2;
-      animRef.current.jumpTimer = 0.65;
-      animRef.current.jumpStrength = 0.42;
-      animRef.current.burstQueue.push({kind: 'spark', count: 7});
+    const anim = animRef.current;
+    if (anim.rocketPhase === 'idle' && anim.grabPhase === 'none') {
+      anim.spinRemaining += Math.PI * 2;
+      anim.jumpTimer = 0.65;
+      anim.jumpStrength = 0.42;
+      anim.burstQueue.push({kind: 'spark', count: 7});
     }
   }, [spinToken]);
 
-  // Burst 3D particles on mood switch
   const prevMoodRef = useRef<Mascot3DMood>(mood);
   useEffect(() => {
     if (mood === prevMoodRef.current) return;
@@ -156,7 +180,6 @@ export function Mascot3DCanvas({
     }
   }, [mood]);
 
-  // Global mouse parallax look + live bag hover cursor tracking
   useEffect(() => {
     const onWindowMove = (e: PointerEvent) => {
       const vw = window.innerWidth || 1;
@@ -209,7 +232,6 @@ export function Mascot3DCanvas({
 
         const scene = new THREE.Scene();
 
-        // Rich Studio Softbox Environment Map
         const pmrem = new THREE.PMREMGenerator(renderer);
         const envScene = new THREE.Scene();
         envScene.background = new THREE.Color(0x141928);
@@ -246,20 +268,22 @@ export function Mascot3DCanvas({
         pmrem.dispose();
 
         const camera = new THREE.PerspectiveCamera(34, width / height, 0.1, 40);
+        let currentDesiredSpan = 2.904;
+        let currentPxPerUnit = 192.84;
+
         const syncCameraFrustum = (w: number, h: number) => {
           camera.aspect = w / h;
-          // Preserve exact hero resting bot pixel scale while giving full-viewport flight space
           const refPx = w <= 480 ? 290 : w <= 768 ? 390 : 560;
-          const desiredSpan = 2.904 * (h / refPx);
+          currentPxPerUnit = refPx / 2.904;
+          currentDesiredSpan = 2.904 * (h / refPx);
           const camZ =
-            desiredSpan / (2 * Math.tan(THREE.MathUtils.degToRad(34) / 2));
+            currentDesiredSpan / (2 * Math.tan(THREE.MathUtils.degToRad(34) / 2));
           camera.position.set(0, 0.12, camZ);
           camera.lookAt(0, 0.04, 0);
           camera.updateProjectionMatrix();
         };
         syncCameraFrustum(width, height);
 
-        // Lighting
         const hemi = new THREE.HemisphereLight(0xffffff, 0x3b486b, 1.35);
         scene.add(hemi);
 
@@ -270,10 +294,10 @@ export function Mascot3DCanvas({
         keyLight.shadow.bias = -0.0005;
         keyLight.shadow.camera.near = 0.5;
         keyLight.shadow.camera.far = 16;
-        keyLight.shadow.camera.left = -3;
-        keyLight.shadow.camera.right = 3;
-        keyLight.shadow.camera.top = 3;
-        keyLight.shadow.camera.bottom = -3;
+        keyLight.shadow.camera.left = -4;
+        keyLight.shadow.camera.right = 4;
+        keyLight.shadow.camera.top = 4;
+        keyLight.shadow.camera.bottom = -4;
         scene.add(keyLight);
 
         const rimCyan = new THREE.DirectionalLight(0x8beeff, 1.35);
@@ -290,14 +314,12 @@ export function Mascot3DCanvas({
 
         rig = buildAureveBot3DRig(THREE);
         scene.add(rig.root);
-        // Add exhaust trail group directly to scene so flying flames linger in 3D sky!
         scene.add(rig.exhaustGroup);
         setWebglReady(true);
 
-        // Raycaster specifically checks whether pointer hits the rocket bag BEFORE body front
         const raycaster = new THREE.Raycaster();
         const ndc = new THREE.Vector2();
-        const hitTargets = [
+        const mainHitTargets = [
           rig.bodyMesh,
           rig.backPackHitMesh,
           rig.packScreen,
@@ -305,17 +327,48 @@ export function Mascot3DCanvas({
           rig.nozzleR,
         ];
 
-        const testBagHit = (clientX: number, clientY: number): boolean => {
-          if (!renderer || !rig || clientX < 0 || clientY < 0) return false;
+        const classifyHit = (clientX: number, clientY: number): HitTarget => {
+          if (!renderer || !rig || clientX < 0 || clientY < 0) return 'none';
           const rect = renderer.domElement.getBoundingClientRect();
-          if (rect.width <= 0 || rect.height <= 0) return false;
+          if (rect.width <= 0 || rect.height <= 0) return 'none';
           ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
           ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
           raycaster.setFromCamera(ndc, camera);
-          const hits = raycaster.intersectObjects(hitTargets, false);
-          return hits.length > 0 && hits[0].object !== rig.bodyMesh;
+
+          const antHits = raycaster.intersectObject(rig.antennaHitMesh, false);
+          if (antHits.length > 0) return 'antenna';
+
+          const hits = raycaster.intersectObjects(mainHitTargets, false);
+          if (hits.length > 0) {
+            return hits[0].object === rig.bodyMesh ? 'body' : 'bag';
+          }
+          return 'none';
         };
-        rayCheckRef.current = testBagHit;
+        hitClassifyRef.current = classifyHit;
+
+        const unprojectAntennaTarget = (
+          clientX: number,
+          clientY: number,
+          heroScale: number,
+        ) => {
+          if (!renderer) return {x: 0, y: 0};
+          const rect = renderer.domElement.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) return {x: 0, y: 0};
+          ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+          ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+          raycaster.setFromCamera(ndc, camera);
+          const tPlane = -raycaster.ray.origin.z / (raycaster.ray.direction.z || -1);
+          const wx = raycaster.ray.origin.x + raycaster.ray.direction.x * tPlane;
+          const wy = raycaster.ray.origin.y + raycaster.ray.direction.y * tPlane;
+
+          const maxX = Math.max(0.85, (currentDesiredSpan * camera.aspect) * 0.43);
+          const maxY = Math.max(0.6, currentDesiredSpan * 0.43 - 1.05 * heroScale);
+          return {
+            x: clamp(wx, -maxX, maxX),
+            y: clamp(wy - 0.94 * heroScale, 0, maxY),
+          };
+        };
+        unprojectAntennaTargetRef.current = unprojectAntennaTarget;
 
         const handleResize = () => {
           if (!renderer || !container) return;
@@ -352,7 +405,6 @@ export function Mascot3DCanvas({
         const antennaColorGold = new THREE.Color(0xffe600);
         const antennaColorFlame = new THREE.Color(0xff6b00);
 
-        // Reusable vectors & quaternions for zero-GC 60fps flight math
         const idleEuler = new THREE.Euler(0, 0, 0, 'YXZ');
         const idleQuat = new THREE.Quaternion();
         const flightPos = new THREE.Vector3();
@@ -392,24 +444,38 @@ export function Mascot3DCanvas({
           const activeMood: Mascot3DMood =
             hovering && curMood === 'dance' && !isBackMode ? 'love' : curMood;
 
-          // Update bag hover detection when idle
-          if (anim.rocketPhase === 'idle' && !anim.dragging) {
-            anim.hoveringBag = testBagHit(anim.rawClientX, anim.rawClientY);
-          } else if (anim.rocketPhase !== 'charging') {
-            anim.hoveringBag = false;
+          // When scrolling into narrative columns, glide back horizontally to X = 0 so text stays clear
+          if (curScroll > 0.08 && anim.grabPhase === 'none') {
+            anim.restingX += (0 - anim.restingX) * Math.min(1, dt * 4);
+            anim.botX = anim.restingX;
           }
 
-          // Sync floor glow & antenna orb
+          // Hover hit-target detection (bag vs top antenna orb)
+          if (
+            anim.rocketPhase === 'idle' &&
+            anim.grabPhase === 'none' &&
+            !anim.dragging
+          ) {
+            anim.hoverTarget = classifyHit(anim.rawClientX, anim.rawClientY);
+          } else if (anim.rocketPhase !== 'charging') {
+            anim.hoverTarget = 'none';
+          }
+
           const tintHex =
-            anim.rocketPhase === 'charging' || anim.rocketPhase === 'flying'
-              ? '#ff6a00'
-              : activeMood === 'love'
-                ? '#ff4791'
-                : activeMood === 'naughty' || isBackMode
-                  ? '#ffe600'
-                  : curAccent;
+            anim.grabPhase === 'grabbed' || anim.grabPhase === 'falling'
+              ? '#ff295d'
+              : anim.grabPhase === 'crashed'
+                ? '#ffe600'
+                : anim.rocketPhase === 'charging' || anim.rocketPhase === 'flying'
+                  ? '#ff6a00'
+                  : activeMood === 'love'
+                    ? '#ff4791'
+                    : activeMood === 'naughty' || isBackMode
+                      ? '#ffe600'
+                      : curAccent;
           bounceColor.set(tintHex);
-          floorBounce.color.lerp(bounceColor, 0.1);
+          floorBounce.color.lerp(bounceColor, 0.12);
+          floorBounce.position.x = rig.root.position.x;
 
           const targetOrbCol =
             anim.rocketPhase === 'charging' || anim.rocketPhase === 'flying'
@@ -419,20 +485,30 @@ export function Mascot3DCanvas({
                 : activeMood === 'naughty' || isBackMode
                   ? antennaColorGold
                   : antennaColorCyan;
-          rig.antennaOrbMat.color.lerp(targetOrbCol, 0.14);
-          rig.antennaOrbMat.emissive.lerp(targetOrbCol, 0.14);
+          if (anim.grabPhase !== 'grabbed' && anim.hoverTarget !== 'antenna') {
+            rig.antennaOrbMat.color.lerp(targetOrbCol, 0.14);
+            rig.antennaOrbMat.emissive.lerp(targetOrbCol, 0.14);
+          }
+          rig.setAntennaVisual(
+            anim.hoverTarget === 'antenna',
+            anim.grabPhase === 'grabbed',
+            elapsed,
+          );
 
           while (anim.burstQueue.length > 0) {
             const b = anim.burstQueue.shift()!;
             rig.spawnBurst(b.kind, b.count);
           }
 
-          // Scroll & orbit yaw smoothing
           const backBlend = smoothstep(0.1, 0.24, curScroll);
           const targetScrollYaw = backBlend * Math.PI;
           currentScrollYaw += (targetScrollYaw - currentScrollYaw) * Math.min(1, dt * 8);
 
-          if (Math.abs(anim.spinRemaining) > 0.001 && anim.rocketPhase === 'idle') {
+          if (
+            Math.abs(anim.spinRemaining) > 0.001 &&
+            anim.rocketPhase === 'idle' &&
+            anim.grabPhase === 'none'
+          ) {
             const dir = Math.sign(anim.spinRemaining);
             const mag = Math.abs(anim.spinRemaining);
             const spinStep = Math.min(
@@ -443,7 +519,7 @@ export function Mascot3DCanvas({
             anim.spinRemaining -= spinStep * dir;
           }
 
-          if (!anim.dragging && anim.rocketPhase === 'idle') {
+          if (!anim.dragging && anim.rocketPhase === 'idle' && anim.grabPhase === 'none') {
             anim.dragYaw += anim.dragVelX * dt;
             anim.dragVelX *= Math.pow(0.04, dt);
             anim.idleSinceDrag += dt;
@@ -457,29 +533,60 @@ export function Mascot3DCanvas({
 
           const parallaxSign = backBlend > 0.5 ? -0.45 : 1;
           const targetLookYaw =
-            anim.rocketPhase === 'idle' ? anim.pointerX * 0.28 * parallaxSign : 0;
+            anim.rocketPhase === 'idle' && anim.grabPhase === 'none'
+              ? anim.pointerX * 0.28 * parallaxSign
+              : 0;
           const targetLookPitch =
-            anim.rocketPhase === 'idle' ? anim.pointerY * 0.16 : 0;
+            anim.rocketPhase === 'idle' && anim.grabPhase === 'none'
+              ? anim.pointerY * 0.16
+              : 0;
           currentLookYaw += (targetLookYaw - currentLookYaw) * Math.min(1, dt * 7);
           currentLookPitch += (targetLookPitch - currentLookPitch) * Math.min(1, dt * 7);
 
           const heroScale = 1 - clamp(curScroll, 0, 1) * 0.24;
           rig.root.scale.setScalar(heroScale);
 
-          // OLED Visor Expressions
-          const isFlyingOrCharging =
+          // Switch active OLED face & crash stars
+          const isGrabPain =
+            anim.grabPhase === 'grabbed' || anim.grabPhase === 'falling';
+          const isCrashDizzy = anim.grabPhase === 'crashed';
+          const isRocketActive =
             anim.rocketPhase === 'charging' || anim.rocketPhase === 'flying';
-          rig.danceEyesGroup.visible = isFlyingOrCharging || activeMood === 'dance';
-          rig.loveEyesGroup.visible = !isFlyingOrCharging && activeMood === 'love';
-          rig.naughtyGroup.visible = !isFlyingOrCharging && activeMood === 'naughty';
 
-          const eyeOffX = anim.rocketPhase === 'idle' ? anim.pointerX * 0.022 : 0;
+          rig.painGroup.visible = isGrabPain;
+          rig.dizzyGroup.visible = isCrashDizzy;
+          rig.dizzyStarsPivot.visible = isCrashDizzy;
+          rig.danceEyesGroup.visible =
+            !isGrabPain && !isCrashDizzy && (isRocketActive || activeMood === 'dance');
+          rig.loveEyesGroup.visible =
+            !isGrabPain && !isCrashDizzy && !isRocketActive && activeMood === 'love';
+          rig.naughtyGroup.visible =
+            !isGrabPain && !isCrashDizzy && !isRocketActive && activeMood === 'naughty';
+
+          if (isGrabPain) {
+            // Animate sliding sweat droplet on pained cheek
+            const sweatDrop = (elapsed * 1.8) % 1;
+            rig.painSweat.position.y = 0.35 - sweatDrop * 0.085;
+            rig.painSweat.scale.setScalar(1 - sweatDrop * 0.35);
+          }
+
+          if (isCrashDizzy) {
+            rig.dizzyStarsPivot.rotation.y = elapsed * 6.5;
+            rig.dizzyStarsPivot.position.y = 0.96 + Math.sin(elapsed * 8) * 0.04;
+          }
+
+          const eyeOffX =
+            anim.rocketPhase === 'idle' && anim.grabPhase === 'none'
+              ? anim.pointerX * 0.022
+              : 0;
           const eyeOffY =
             anim.rocketPhase === 'charging'
               ? -0.015
               : anim.rocketPhase === 'flying'
                 ? 0.022
-                : -anim.pointerY * 0.015;
+                : anim.grabPhase === 'none'
+                  ? -anim.pointerY * 0.015
+                  : 0;
           rig.eyePivotL.position.x = -0.138 + eyeOffX;
           rig.eyePivotR.position.x = 0.138 + eyeOffX;
           rig.eyePivotL.position.y = 0.285 + eyeOffY;
@@ -501,7 +608,7 @@ export function Mascot3DCanvas({
             rig.eyePivotR.scale.y = blinkScaleY;
           }
 
-          // Ambient particle emissions when idle
+          // Ambient particle emissions when resting
           ambientTimer += dt;
           const ambientInterval = isBackMode
             ? 1.1
@@ -513,6 +620,7 @@ export function Mascot3DCanvas({
           if (
             !prefersReduced &&
             anim.rocketPhase === 'idle' &&
+            anim.grabPhase === 'none' &&
             ambientTimer >= ambientInterval
           ) {
             ambientTimer = 0;
@@ -522,7 +630,6 @@ export function Mascot3DCanvas({
             else rig.spawnBurst('spark', 1);
           }
 
-          // Jump squash & stretch when idle
           let jumpY = 0;
           let jumpSquash = 0;
           if (anim.jumpTimer > 0) {
@@ -532,7 +639,6 @@ export function Mascot3DCanvas({
             jumpSquash = Math.sin(p * Math.PI) * 0.1;
           }
 
-          // Compute base idle/dance quaternion + limb targets
           let posX = 0;
           let posY = 0;
           let tiltZ = 0;
@@ -550,12 +656,143 @@ export function Mascot3DCanvas({
           let antennaZ = 0;
           let antennaX = 0;
 
-          if (anim.rocketPhase === 'charging') {
+          if (anim.grabPhase === 'grabbed') {
+            // Smooth follow cursor + pendulum lag + painful trembling + frantic limb kicking!
+            const safeDt = Math.max(0.008, dt);
+            const nextX =
+              anim.botX + (anim.targetGrabX - anim.botX) * Math.min(1, safeDt * 20);
+            const nextY =
+              anim.botY + (anim.targetGrabY - anim.botY) * Math.min(1, safeDt * 20);
+            anim.velX = clamp((nextX - anim.botX) / safeDt, -5.5, 5.5);
+            anim.velY = clamp((nextY - anim.botY) / safeDt, -5.5, 5.5);
+            anim.botX = nextX;
+            anim.botY = nextY;
+
+            const handAccelX = (anim.targetGrabX - anim.prevGrabTargetX) / safeDt;
+            anim.prevGrabTargetX = anim.targetGrabX;
+            anim.swingVelZ +=
+              (-handAccelX * 0.28 - anim.swingZ * 30 - anim.swingVelZ * 4.5) * safeDt;
+            anim.swingZ = clamp(anim.swingZ + anim.swingVelZ * safeDt, -0.68, 0.68);
+
+            // Painful body shiver + slight elongation under gravity pull
+            const shiver = Math.sin(elapsed * 32) * 0.045;
+            tiltZ = anim.swingZ + shiver;
+            tiltX = 0.1 + Math.sin(elapsed * 20) * 0.06;
+            scaleY = 1.05;
+            scaleXZ = 0.965;
+
+            // Flailing arms reaching helplessly near head/antenna + frantic kicking legs
+            armZL = -2.25 + Math.sin(elapsed * 20) * 0.45;
+            armZR = 2.25 + Math.cos(elapsed * 20) * 0.45;
+            armXL = 0.42 + Math.sin(elapsed * 16) * 0.25;
+            armXR = 0.42 - Math.sin(elapsed * 16) * 0.25;
+            legXL = Math.sin(elapsed * 24) * 0.62;
+            legXR = -Math.sin(elapsed * 24) * 0.62;
+            legZL = -0.14;
+            legZR = 0.14;
+            antennaZ = -tiltZ * 0.55;
+
+            // Periodic hurt sweat/sparkle puffs while lifted
+            anim.painBurstTimer += safeDt;
+            if (anim.painBurstTimer >= 0.35) {
+              anim.painBurstTimer = 0;
+              rig.spawnBurst('star', 1);
+            }
+
+            rig.root.position.set(anim.botX, anim.botY, 0);
+            idleEuler.set(tiltX, anim.dragYaw * 0.4, tiltZ);
+            rig.bodyPivot.quaternion.setFromEuler(idleEuler);
+            rig.bodyPivot.position.set(0, 0, 0);
+            rig.bodyPivot.scale.set(scaleXZ, scaleY, scaleXZ);
+          } else if (anim.grabPhase === 'falling') {
+            // Freefall under gravity wherever dropped, bouncing cleanly off screen side walls!
+            const maxX = Math.max(0.85, (currentDesiredSpan * camera.aspect) * 0.43);
+            anim.velY -= 13.5 * dt;
+            anim.botX += anim.velX * dt;
+            anim.botY += anim.velY * dt;
+
+            if (anim.botX > maxX) {
+              anim.botX = maxX;
+              anim.velX *= -0.45;
+            } else if (anim.botX < -maxX) {
+              anim.botX = -maxX;
+              anim.velX *= -0.45;
+            }
+
+            tiltZ = clamp(-anim.velX * 0.14 + Math.sin(elapsed * 16) * 0.18, -0.8, 0.8);
+            tiltX = 0.22;
+            armZL = -2.45 + Math.sin(elapsed * 24) * 0.35;
+            armZR = 2.45 + Math.cos(elapsed * 24) * 0.35;
+            legXL = Math.sin(elapsed * 26) * 0.55;
+            legXR = -Math.sin(elapsed * 26) * 0.55;
+            antennaX = -0.35;
+
+            if (anim.botY <= 0) {
+              // Hit ground right where dropped -> SPLAT / crash onto floor!
+              anim.crashImpact = clamp(Math.abs(anim.velY) / 7, 0.45, 1.35);
+              anim.crashSide = anim.velX !== 0 ? -Math.sign(anim.velX) : 1;
+              anim.botY = 0;
+              anim.velX *= 0.25;
+              anim.velY = 0;
+              anim.restingX = anim.botX;
+              anim.grabPhase = 'crashed';
+              anim.crashTime = 0;
+              rig.spawnBurst('star', 6);
+            }
+
+            rig.root.position.set(anim.botX, Math.max(0, anim.botY), 0);
+            idleEuler.set(tiltX, currentScrollYaw + anim.dragYaw * 0.35, tiltZ);
+            rig.bodyPivot.quaternion.setFromEuler(idleEuler);
+            rig.bodyPivot.position.set(0, 0, 0);
+            rig.bodyPivot.scale.set(0.95, 1.06, 0.95);
+          } else if (anim.grabPhase === 'crashed') {
+            // Crashed flat on the ground at dropped spot (small bounce -> knocked flat -> dizzy recovery -> stand up!)
+            anim.crashTime += dt;
+            const totalCrash = 1.65;
+            const p = clamp(anim.crashTime / totalCrash, 0, 1);
+
+            // Brief impact squash bounce in first 0.28s, then lying dazed until 0.72, then standing up by 1.0
+            const fallT =
+              p < 0.72 ? smoothstep(0, 0.14, p) : 1 - smoothstep(0.72, 1.0, p);
+            const bounceY = p < 0.28 ? Math.sin((p / 0.28) * Math.PI) * 0.16 * anim.crashImpact : 0;
+            const squashHit =
+              p < 0.14 ? Math.sin((p / 0.14) * Math.PI) * 0.18 : 0;
+
+            posY = bounceY - fallT * 0.42;
+            tiltZ = fallT * 1.18 * anim.crashSide + Math.sin(elapsed * 12) * 0.04 * fallT;
+            tiltX = fallT * 0.35;
+            scaleY = 1 - squashHit;
+            scaleXZ = 1 + squashHit * 0.55;
+
+            // Arms splayed flat on the floor during splat, slowly pulling in on get-up
+            armZL = THREE.MathUtils.lerp(-0.35, -1.65, fallT);
+            armZR = THREE.MathUtils.lerp(0.35, 1.65, fallT);
+            legXL = -0.25 * fallT;
+            legXR = 0.2 * fallT;
+            antennaZ = Math.sin(elapsed * 14) * 0.22;
+
+            rig.root.position.set(anim.restingX, 0, 0);
+            idleEuler.set(
+              tiltX + anim.dragPitch,
+              currentScrollYaw + anim.dragYaw,
+              tiltZ,
+            );
+            rig.bodyPivot.quaternion.setFromEuler(idleEuler);
+            rig.bodyPivot.position.set(0, posY, 0);
+            rig.bodyPivot.scale.set(scaleXZ, scaleY, scaleXZ);
+
+            if (p >= 1) {
+              anim.grabPhase = 'none';
+              anim.botX = anim.restingX;
+              anim.botY = 0;
+              anim.swingZ = 0;
+              anim.swingVelZ = 0;
+            }
+          } else if (anim.rocketPhase === 'charging') {
             wasLanding = false;
             anim.chargeAmount = clamp(anim.chargeAmount + dt / 1.35, 0, 1);
             const ch = anim.chargeAmount;
 
-            // Launchpad revving crouch & vibration!
             const shakeX = (Math.random() - 0.5) * 0.032 * ch;
             const shakeY = (Math.random() - 0.5) * 0.026 * ch;
             posX = shakeX;
@@ -572,7 +809,7 @@ export function Mascot3DCanvas({
             antennaX = -0.3 * ch;
             antennaZ = Math.sin(elapsed * 32) * 0.14 * ch;
 
-            rig.root.position.set(0, 0, 0);
+            rig.root.position.set(anim.restingX, 0, 0);
             idleEuler.set(
               anim.dragPitch + currentLookPitch + tiltX,
               currentScrollYaw + anim.dragYaw + currentLookYaw,
@@ -583,10 +820,8 @@ export function Mascot3DCanvas({
             rig.bodyPivot.scale.set(scaleXZ, scaleY, scaleXZ);
 
             rig.setChargeVisuals(ch, true, elapsed);
-            // Pre-ignition sputtering nozzles while holding!
             rig.setFlamePower(0.16 + ch * 0.44, elapsed);
 
-            // Emit little pre-launch heat sparks below nozzles
             anim.exhaustAccum += dt * (14 + ch * 24);
             while (anim.exhaustAccum >= 1) {
               anim.exhaustAccum -= 1;
@@ -602,11 +837,13 @@ export function Mascot3DCanvas({
             const u = clamp(anim.flightTime / anim.flightDuration, 0, 1);
             const fuelLeft = Math.max(0, 1 - u);
 
-            // Adapt horizontal flight envelope cleanly to desktop vs mobile width
             const maxX = Math.max(0.85, Math.min(2.35, camera.aspect * 1.38));
             const maxY = 1.15;
 
             evalSupermanFlightPos(u, maxX, maxY, flightPos);
+            // Smoothly blend launch offset back to center during takeoff
+            flightPos.x += anim.restingX * (1 - smoothstep(0, 0.25, u));
+
             const uPrev = Math.max(0, u - 0.01);
             const uNext = Math.min(1, u + 0.01);
             evalSupermanFlightPos(uPrev, maxX, maxY, posA);
@@ -615,32 +852,25 @@ export function Mascot3DCanvas({
             if (velDir.lengthSq() < 1e-6) velDir.set(0, 1, 0);
             velDir.normalize();
 
-            // Superman flight orientation: +Y head leads forward along velocity, +Z belly toward camera/down!
             hintBelly.set(-velDir.x * 0.25, -0.35, 0.92).normalize();
             rightAxis.crossVectors(velDir, hintBelly);
-            if (rightAxis.lengthSq() < 1e-5) {
-              rightAxis.set(1, 0, 0);
-            } else {
-              rightAxis.normalize();
-            }
+            if (rightAxis.lengthSq() < 1e-5) rightAxis.set(1, 0, 0);
+            else rightAxis.normalize();
             bellyAxis.crossVectors(rightAxis, velDir).normalize();
             basisMat.makeBasis(rightAxis, velDir, bellyAxis);
             flightQuat.setFromRotationMatrix(basisMat);
 
-            // Smooth Superman pose transitions in right after liftoff
             const poseIn = smoothstep(0, 0.14, u);
             const poseOut = smoothstep(1.0, 0.88, u);
             const poseBlend = Math.min(poseIn, poseOut);
 
             rig.root.position.copy(flightPos);
-            // Smooth tilt interpolation: vertical liftoff -> banked Superman flight -> vertical approach
             idleEuler.set(0, currentScrollYaw + anim.dragYaw, 0);
             idleQuat.setFromEuler(idleEuler);
             rig.bodyPivot.quaternion.copy(idleQuat).slerp(flightQuat, poseBlend);
             rig.bodyPivot.position.set(0, 0, 0);
             rig.bodyPivot.scale.set(0.96, 1.04, 0.96);
 
-            // Iconic Superman Pose: Right arm punched overhead forward, Left arm swept sleekly back!
             armZR = THREE.MathUtils.lerp(0.35, 2.86, poseBlend);
             armXR = THREE.MathUtils.lerp(0, 0.28, poseBlend);
             armZL = THREE.MathUtils.lerp(-0.35, -0.34, poseBlend);
@@ -650,7 +880,6 @@ export function Mascot3DCanvas({
             antennaX = -0.62 * poseBlend;
             antennaZ = Math.sin(elapsed * 28) * 0.18;
 
-            // Live fuel drainage + sputtering low gas flame below 20%
             rig.setChargeVisuals(fuelLeft, false, elapsed);
             const flameThrottle =
               fuelLeft > 0.2
@@ -661,7 +890,6 @@ export function Mascot3DCanvas({
                   );
             rig.setFlamePower(flameThrottle, elapsed);
 
-            // High-speed world-space twin rocket flame & smoke trails shooting backward!
             worldTailDir.copy(velDir).multiplyScalar(-1);
             anim.exhaustAccum += dt * (fuelLeft > 0.2 ? 56 : 24);
             while (anim.exhaustAccum >= 1) {
@@ -688,6 +916,7 @@ export function Mascot3DCanvas({
             if (u >= 1) {
               anim.rocketPhase = 'landing';
               anim.landingTime = 0;
+              anim.restingX = 0;
               rig.setFlamePower(0, elapsed);
               rig.setChargeVisuals(0, false, elapsed);
             }
@@ -720,14 +949,18 @@ export function Mascot3DCanvas({
             if (tLand >= 1) {
               anim.rocketPhase = 'idle';
               anim.chargeAmount = 0;
+              anim.restingX = 0;
+              anim.botX = 0;
               wasLanding = false;
               rig.spawnBurst('spark', 5);
             }
           } else {
             wasLanding = false;
             rig.setFlamePower(0, elapsed);
-            rig.setChargeVisuals(0, anim.hoveringBag, elapsed);
-            rig.root.position.set(0, 0, 0);
+            rig.setChargeVisuals(0, anim.hoverTarget === 'bag', elapsed);
+            rig.root.position.set(anim.restingX, 0, 0);
+            anim.botX = anim.restingX;
+            anim.botY = 0;
 
             if (!prefersReduced) {
               const isSpinActive = Math.abs(anim.spinRemaining) > 0.15;
@@ -836,19 +1069,25 @@ export function Mascot3DCanvas({
           rig.thrusterMatL.opacity = boostOpacity;
           rig.thrusterMatR.opacity = boostOpacity;
 
-          // Keep ground shadow planted smoothly at floor y = -1.03 beneath hero root
           const altitude = Math.max(0, rig.root.position.y + posY + jumpY);
           const shadowMat = rig.shadowDisc.material as THREE.MeshBasicMaterial;
-          shadowMat.opacity = Math.max(0.06, 0.52 * (1 - altitude * 0.38));
-          rig.shadowDisc.scale.setScalar(Math.max(0.35, 1 - altitude * 0.24));
+          shadowMat.opacity =
+            anim.grabPhase === 'crashed'
+              ? 0.68
+              : Math.max(0.06, 0.52 * (1 - altitude * 0.36));
+          rig.shadowDisc.scale.setScalar(
+            anim.grabPhase === 'crashed'
+              ? 1.25
+              : Math.max(0.35, 1 - altitude * 0.22),
+          );
           rig.shadowDisc.position.set(
             posX * 0.7,
             -1.03 - rig.root.position.y / Math.max(0.25, heroScale),
             0,
           );
 
-          // Push throttled React HUD updates (~24fps max) during charge/flight/bag-hover
-          if (now - lastHudEmit > 42) {
+          // Sync UI hit-proxy, glow aura & HUD pill cleanly (~28fps)
+          if (now - lastHudEmit > 35) {
             lastHudEmit = now;
             const nextPct =
               anim.rocketPhase === 'charging'
@@ -858,15 +1097,24 @@ export function Mascot3DCanvas({
                       Math.max(0, 1 - anim.flightTime / anim.flightDuration) * 100,
                     )
                   : 0;
+            const nextScreenX = Math.round(rig.root.position.x * currentPxPerUnit);
+            const nextScreenY = Math.round(-rig.root.position.y * currentPxPerUnit);
+
             setHud((prev) =>
-              prev.phase === anim.rocketPhase &&
+              prev.rocketPhase === anim.rocketPhase &&
+              prev.grabPhase === anim.grabPhase &&
               prev.pct === nextPct &&
-              prev.hoveringBag === anim.hoveringBag
+              prev.hoverTarget === anim.hoverTarget &&
+              Math.abs(prev.screenX - nextScreenX) < 2 &&
+              Math.abs(prev.screenY - nextScreenY) < 2
                 ? prev
                 : {
-                    phase: anim.rocketPhase,
+                    rocketPhase: anim.rocketPhase,
+                    grabPhase: anim.grabPhase,
                     pct: nextPct,
-                    hoveringBag: anim.hoveringBag,
+                    hoverTarget: anim.hoverTarget,
+                    screenX: nextScreenX,
+                    screenY: nextScreenY,
                   },
             );
           }
@@ -877,7 +1125,7 @@ export function Mascot3DCanvas({
 
         rafId = requestAnimationFrame(animate);
       } catch (err) {
-        console.error('Failed to initialize 3D AUREVÉ rocket bot:', err);
+        console.error('Failed to initialize 3D AUREVÉ bot:', err);
       }
     };
 
@@ -903,22 +1151,24 @@ export function Mascot3DCanvas({
     lastY: 0,
     lastT: 0,
     movedPx: 0,
-    hitBag: false,
+    hitTarget: 'none' as HitTarget,
     holdTimer: 0 as number,
   });
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const anim = animRef.current;
     if (
-      animRef.current.rocketPhase === 'flying' ||
-      animRef.current.rocketPhase === 'landing'
+      anim.rocketPhase === 'flying' ||
+      anim.rocketPhase === 'landing' ||
+      anim.grabPhase === 'falling'
     ) {
       return;
     }
 
     e.currentTarget.setPointerCapture(e.pointerId);
     const now = performance.now();
-    const hitBag = rayCheckRef.current(e.clientX, e.clientY);
+    const hitTarget = hitClassifyRef.current(e.clientX, e.clientY);
 
     if (dragSessionRef.current.holdTimer) {
       window.clearTimeout(dragSessionRef.current.holdTimer);
@@ -933,23 +1183,42 @@ export function Mascot3DCanvas({
       lastY: e.clientY,
       lastT: now,
       movedPx: 0,
-      hitBag,
+      hitTarget,
       holdTimer: 0,
     };
 
-    animRef.current.dragging = true;
-    animRef.current.idleSinceDrag = 0;
-    animRef.current.dragVelX = 0;
+    anim.dragging = true;
+    anim.idleSinceDrag = 0;
+    anim.dragVelX = 0;
 
-    if (hitBag) {
-      // Short 150ms hold without dragging enters Rocket Bag Charging!
+    if (hitTarget === 'antenna') {
+      // Grabbed top antenna orb! Lift immediately & enter pained dangle mode!
+      const hScale = 1 - clamp(stateRef.current.scrollProgress, 0, 1) * 0.24;
+      const target = unprojectAntennaTargetRef.current(
+        e.clientX,
+        e.clientY,
+        hScale,
+      );
+      anim.grabPhase = 'grabbed';
+      anim.botX = anim.restingX;
+      anim.botY = 0;
+      anim.targetGrabX = target.x;
+      anim.targetGrabY = Math.max(0.18, target.y);
+      anim.prevGrabTargetX = target.x;
+      anim.swingZ = 0;
+      anim.swingVelZ = 0;
+      anim.velX = 0;
+      anim.velY = 0;
+      anim.dragging = false;
+      anim.burstQueue.push({kind: 'star', count: 3});
+    } else if (hitTarget === 'bag') {
       dragSessionRef.current.holdTimer = window.setTimeout(() => {
         const s = dragSessionRef.current;
-        if (s.active && s.hitBag && s.movedPx < 14) {
-          animRef.current.rocketPhase = 'charging';
-          animRef.current.chargeHoldActive = true;
-          animRef.current.chargeAmount = 0.08;
-          animRef.current.dragging = false;
+        if (s.active && s.hitTarget === 'bag' && s.movedPx < 14) {
+          anim.rocketPhase = 'charging';
+          anim.chargeHoldActive = true;
+          anim.chargeAmount = 0.08;
+          anim.dragging = false;
         }
       }, 150);
     }
@@ -959,27 +1228,28 @@ export function Mascot3DCanvas({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const sess = dragSessionRef.current;
+    const anim = animRef.current;
     const now = performance.now();
 
     if (!sess.active || sess.pointerId !== e.pointerId) {
-      if (animRef.current.rocketPhase !== 'idle') return;
-      const dt = now - animRef.current.lastMoveTime;
-      const dx = e.clientX - animRef.current.lastClientX;
+      if (anim.rocketPhase !== 'idle' || anim.grabPhase !== 'none') return;
+      const dt = now - anim.lastMoveTime;
+      const dx = e.clientX - anim.lastClientX;
       if (
         dt > 0 &&
         dt < 85 &&
         Math.abs(dx) > 64 &&
-        now - animRef.current.swipeCooldown > 650
+        now - anim.swipeCooldown > 650
       ) {
-        animRef.current.swipeCooldown = now;
-        animRef.current.spinRemaining += Math.PI * 2 * Math.sign(dx);
-        animRef.current.jumpTimer = 0.58;
-        animRef.current.jumpStrength = 0.34;
-        animRef.current.burstQueue.push({kind: 'spark', count: 6});
+        anim.swipeCooldown = now;
+        anim.spinRemaining += Math.PI * 2 * Math.sign(dx);
+        anim.jumpTimer = 0.58;
+        anim.jumpStrength = 0.34;
+        anim.burstQueue.push({kind: 'spark', count: 6});
         callbacksRef.current.onFastSwipe(e.clientX, e.clientY);
       }
-      animRef.current.lastClientX = e.clientX;
-      animRef.current.lastMoveTime = now;
+      anim.lastClientX = e.clientX;
+      anim.lastMoveTime = now;
       return;
     }
 
@@ -992,59 +1262,79 @@ export function Mascot3DCanvas({
     sess.lastY = e.clientY;
     sess.lastT = now;
 
-    // If charging locked in, hold steady without rotating view
-    if (animRef.current.rocketPhase === 'charging') {
+    if (anim.grabPhase === 'grabbed') {
+      const hScale = 1 - clamp(stateRef.current.scrollProgress, 0, 1) * 0.24;
+      const target = unprojectAntennaTargetRef.current(
+        e.clientX,
+        e.clientY,
+        hScale,
+      );
+      anim.targetGrabX = target.x;
+      anim.targetGrabY = Math.max(0.15, target.y);
       return;
     }
 
-    // If user drags intentionally past 14px before hold locks, fall back cleanly to 360° orbit!
-    if (sess.hitBag && sess.movedPx >= 14 && sess.holdTimer) {
+    if (anim.rocketPhase === 'charging') {
+      return;
+    }
+
+    if (sess.hitTarget === 'bag' && sess.movedPx >= 14 && sess.holdTimer) {
       window.clearTimeout(sess.holdTimer);
       sess.holdTimer = 0;
     }
 
-    if (!sess.hitBag || sess.movedPx >= 14) {
-      animRef.current.dragYaw += dx * 0.013;
-      animRef.current.dragPitch = clamp(
-        animRef.current.dragPitch + dy * 0.0055,
-        -0.38,
-        0.42,
-      );
-      animRef.current.dragVelX = clamp((dx * 0.013) / dt, -14, 14);
-      animRef.current.idleSinceDrag = 0;
+    if (sess.hitTarget !== 'bag' || sess.movedPx >= 14) {
+      anim.dragYaw += dx * 0.013;
+      anim.dragPitch = clamp(anim.dragPitch + dy * 0.0055, -0.38, 0.42);
+      anim.dragVelX = clamp((dx * 0.013) / dt, -14, 14);
+      anim.idleSinceDrag = 0;
     }
   };
 
   const finishDrag = (e: React.PointerEvent<HTMLDivElement>, cancelled = false) => {
     const sess = dragSessionRef.current;
+    const anim = animRef.current;
     if (!sess.active || sess.pointerId !== e.pointerId) return;
     sess.active = false;
     if (sess.holdTimer) {
       window.clearTimeout(sess.holdTimer);
       sess.holdTimer = 0;
     }
-    animRef.current.dragging = false;
-    animRef.current.idleSinceDrag = 0;
+    anim.dragging = false;
+    anim.idleSinceDrag = 0;
     setIsDragging(false);
 
-    // Releasing hold while charging triggers Superman Rocket Blast-Off!!
-    if (animRef.current.rocketPhase === 'charging') {
-      animRef.current.chargeHoldActive = false;
-      const charge = clamp(animRef.current.chargeAmount, 0.12, 1);
-      animRef.current.flightDuration = 2.8 + charge * 2.8;
-      animRef.current.flightTime = 0;
-      animRef.current.rocketPhase = 'flying';
-      animRef.current.burstQueue.push({kind: 'spark', count: 8});
+    // Released while lifting by antenna -> plummet under gravity to hit ground at drop spot!
+    if (anim.grabPhase === 'grabbed') {
+      if (sess.movedPx < 8 && anim.botY < 0.22) {
+        // Tiny quick tap directly on orb with almost zero drag cancels grab cleanly
+        anim.grabPhase = 'none';
+        anim.botY = 0;
+      } else {
+        anim.grabPhase = 'falling';
+        anim.velY = Math.min(2.8, Math.max(-4.0, anim.velY * 0.65));
+      }
+      return;
+    }
+
+    // Releasing hold while charging bag activates Superman Rocket Flight!
+    if (anim.rocketPhase === 'charging') {
+      anim.chargeHoldActive = false;
+      const charge = clamp(anim.chargeAmount, 0.12, 1);
+      anim.flightDuration = 2.8 + charge * 2.8;
+      anim.flightTime = 0;
+      anim.rocketPhase = 'flying';
+      anim.burstQueue.push({kind: 'spark', count: 8});
       return;
     }
 
     if (cancelled) return;
 
     if (sess.movedPx < 8) {
-      animRef.current.jumpTimer = 0.55;
-      animRef.current.jumpStrength = 0.3;
+      anim.jumpTimer = 0.55;
+      anim.jumpStrength = 0.3;
       callbacksRef.current.onTap(e.clientX, e.clientY);
-    } else if (Math.abs(animRef.current.dragVelX) > 6.5) {
+    } else if (Math.abs(anim.dragVelX) > 6.5) {
       callbacksRef.current.onFastSwipe(e.clientX, e.clientY);
     }
   };
@@ -1052,42 +1342,63 @@ export function Mascot3DCanvas({
   const hitScale = 1 - clamp(scrollProgress, 0, 1) * 0.24;
 
   const badgeLabel =
-    hud.phase === 'charging'
-      ? `⚡ CHARGING ROCKET ${hud.pct}% · RELEASE!`
-      : hud.phase === 'flying'
-        ? hud.pct <= 20
-          ? `⚠️ LOW GAS ${hud.pct}% · LANDING...`
-          : `🚀 SUPERMAN FLIGHT · GAS ${hud.pct}%`
-        : hud.hoveringBag
-          ? '🔥 HOLD BAG TO CHARGE ROCKET!'
-          : '3D · DRAG TO SPIN · HOLD BAG TO FLY';
+    hud.grabPhase === 'grabbed'
+      ? '😣 OWW! LET GO OF MY ANTENNA!'
+      : hud.grabPhase === 'falling'
+        ? '😵 WHOAA— WATCH OUT BELOW!!'
+        : hud.grabPhase === 'crashed'
+          ? '💫 SPLAT! *DIZZY ON GROUND*'
+          : hud.rocketPhase === 'charging'
+            ? `⚡ CHARGING ROCKET ${hud.pct}% · RELEASE!`
+            : hud.rocketPhase === 'flying'
+              ? hud.pct <= 20
+                ? `⚠️ LOW GAS ${hud.pct}% · LANDING...`
+                : `🚀 SUPERMAN FLIGHT · GAS ${hud.pct}%`
+              : hud.hoverTarget === 'antenna'
+                ? '🤏 DRAG ANTENNA TO PICK UP!'
+                : hud.hoverTarget === 'bag'
+                  ? '🔥 HOLD BAG TO CHARGE ROCKET!'
+                  : '3D · DRAG ORB TO LIFT · HOLD BAG TO FLY';
 
   const badgeStateClass =
-    hud.phase === 'charging' || hud.phase === 'flying'
-      ? 'is-rocket-active'
-      : hud.hoveringBag
+    hud.grabPhase === 'grabbed' || hud.grabPhase === 'falling'
+      ? 'is-pain-active'
+      : hud.grabPhase === 'crashed' || hud.hoverTarget === 'bag'
         ? 'is-bag-hover'
-        : '';
+        : hud.hoverTarget === 'antenna'
+          ? 'is-antenna-hover'
+          : hud.rocketPhase === 'charging' || hud.rocketPhase === 'flying'
+            ? 'is-rocket-active'
+            : '';
 
   return (
     <div
       className={`muse-3d-stage ${isDragging ? 'is-dragging' : ''} ${webglReady ? 'is-ready' : ''}`}
     >
+      <div
+        aria-hidden="true"
+        className="muse-3d-floor-aura"
+        style={{
+          backgroundColor: glowColor,
+          transform: `translate(calc(-50% + ${hud.screenX}px), 0) scale(${hitScale.toFixed(3)})`,
+        }}
+      />
+
       <div ref={hostRef} className="muse-3d-canvas-host" />
 
       <div
         role="button"
         tabIndex={0}
-        aria-label="Drag to rotate 3D AUREVÉ bot, tap to change mood, or long-press the backpack to launch Superman rocket flight"
-        className={`muse-3d-hit-proxy ${hud.hoveringBag || hud.phase === 'charging' ? 'is-bag-target' : ''}`}
+        aria-label="Drag top antenna orb to lift 3D AUREVÉ bot, drag body to rotate 360 degrees, tap to switch mood, or hold rear backpack for Superman rocket flight"
+        className={`muse-3d-hit-proxy ${hud.hoverTarget === 'bag' || hud.rocketPhase === 'charging' ? 'is-bag-target' : ''} ${hud.hoverTarget === 'antenna' || hud.grabPhase === 'grabbed' ? 'is-antenna-target' : ''}`}
         style={{
-          transform: `translate(-50%, -50%) scale(${hitScale.toFixed(3)})`,
+          transform: `translate(calc(-50% + ${hud.screenX}px), calc(-50% + ${hud.screenY}px)) scale(${hitScale.toFixed(3)})`,
         }}
         onPointerEnter={() => onHoverChange(true)}
         onPointerLeave={() => {
           animRef.current.rawClientX = -9999;
           animRef.current.rawClientY = -9999;
-          animRef.current.hoveringBag = false;
+          animRef.current.hoverTarget = 'none';
           onHoverChange(false);
         }}
         onPointerDown={handlePointerDown}
@@ -1107,12 +1418,19 @@ export function Mascot3DCanvas({
         }}
       />
 
-      <div className={`muse-3d-badge ${badgeStateClass}`} aria-hidden="true">
+      <div
+        className={`muse-3d-badge ${badgeStateClass}`}
+        aria-hidden="true"
+        style={{
+          top: `clamp(76px, calc(50% - 255px + ${hud.screenY}px), calc(100vh - 90px))`,
+          transform: `translate(calc(-50% + ${clamp(hud.screenX, -380, 380)}px), 0)`,
+        }}
+      >
         <span>{badgeLabel}</span>
-        {(hud.phase === 'charging' || hud.phase === 'flying') && (
+        {(hud.rocketPhase === 'charging' || hud.rocketPhase === 'flying') && (
           <div className="muse-3d-fuel-track">
             <div
-              className={`muse-3d-fuel-fill ${hud.phase === 'charging' ? 'is-charging' : hud.pct <= 20 ? 'is-low' : 'is-flying'}`}
+              className={`muse-3d-fuel-fill ${hud.rocketPhase === 'charging' ? 'is-charging' : hud.pct <= 20 ? 'is-low' : 'is-flying'}`}
               style={{width: `${hud.pct}%`}}
             />
           </div>

@@ -28,6 +28,10 @@ export interface AureveBot3DRig {
   loveEyeR: THREE.Mesh;
   naughtyGroup: THREE.Group;
   tonguePivot: THREE.Group;
+  painGroup: THREE.Group;
+  painSweat: THREE.Mesh;
+  dizzyGroup: THREE.Group;
+  dizzyStarsPivot: THREE.Group;
   blushDotsGroup: THREE.Group;
   armPivotL: THREE.Group;
   armPivotR: THREE.Group;
@@ -50,6 +54,8 @@ export interface AureveBot3DRig {
   nozzleTipR: THREE.Object3D;
   flameLight: THREE.PointLight;
   antennaPivot: THREE.Group;
+  antennaHitMesh: THREE.Mesh;
+  antennaOrbMesh: THREE.Mesh;
   antennaOrbMat: THREE.MeshStandardMaterial;
   shadowDisc: THREE.Mesh;
   particlesGroup: THREE.Group;
@@ -63,6 +69,7 @@ export interface AureveBot3DRig {
   ) => void;
   setChargeVisuals: (charge: number, hoveringBag: boolean, elapsed: number) => void;
   setFlamePower: (power: number, elapsed: number) => void;
+  setAntennaVisual: (hovered: boolean, grabbed: boolean, elapsed: number) => void;
   updateParticles: (dt: number) => void;
   dispose: () => void;
 }
@@ -650,6 +657,111 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
   naughtyGroup.visible = false;
   bodyPivot.add(naughtyGroup);
 
+  // Pain / Distressed Face (> < squeezed eyes + worried wavy mouth + sweat bead)
+  const painLedMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffc2d6,
+      emissive: 0xff2968,
+      emissiveIntensity: 1.4,
+      roughness: 0.15,
+    }),
+  );
+  const painGroup = new THREE.Group();
+
+  const painCurveL = new THREE.QuadraticBezierCurve3(
+    new THREE.Vector3(-0.044, -0.032, 0),
+    new THREE.Vector3(0.025, 0.0, 0.01),
+    new THREE.Vector3(-0.044, 0.032, 0),
+  );
+  const painEyeL = new THREE.Mesh(
+    track(new THREE.TubeGeometry(painCurveL, 12, 0.016, 10, false)),
+    painLedMat,
+  );
+  painEyeL.position.set(-eyeX + 0.01, eyeY + 0.004, eyeZ + 0.005);
+
+  const painCurveR = new THREE.QuadraticBezierCurve3(
+    new THREE.Vector3(0.044, -0.032, 0),
+    new THREE.Vector3(-0.025, 0.0, 0.01),
+    new THREE.Vector3(0.044, 0.032, 0),
+  );
+  const painEyeR = new THREE.Mesh(
+    track(new THREE.TubeGeometry(painCurveR, 12, 0.016, 10, false)),
+    painLedMat,
+  );
+  painEyeR.position.set(eyeX - 0.01, eyeY + 0.004, eyeZ + 0.005);
+
+  const wavyMouthCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.082, 0.184, evalFrontSurfaceZ(-0.082, 0.184) + 0.027),
+    new THREE.Vector3(-0.042, 0.205, evalFrontSurfaceZ(-0.042, 0.205) + 0.028),
+    new THREE.Vector3(0.0, 0.178, evalFrontSurfaceZ(0.0, 0.178) + 0.029),
+    new THREE.Vector3(0.042, 0.205, evalFrontSurfaceZ(0.042, 0.205) + 0.028),
+    new THREE.Vector3(0.082, 0.184, evalFrontSurfaceZ(0.082, 0.184) + 0.027),
+  ]);
+  const wavyMouth = new THREE.Mesh(
+    track(new THREE.TubeGeometry(wavyMouthCurve, 24, 0.014, 10, false)),
+    painLedMat,
+  );
+
+  const sweatGeo = track(new THREE.CapsuleGeometry(0.016, 0.026, 8, 12));
+  const painSweat = new THREE.Mesh(sweatGeo, cyanLedMat);
+  painSweat.position.set(0.24, 0.34, evalFrontSurfaceZ(0.24, 0.34) + 0.026);
+  painGroup.add(painEyeL, painEyeR, wavyMouth, painSweat);
+  painGroup.visible = false;
+  bodyPivot.add(painGroup);
+
+  // Dizzy / Ground-Crash Face (X X eyes + shocked "o" mouth) + Orbiting Crash Stars
+  const dizzyGoldMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffe952,
+      emissive: 0xffb800,
+      emissiveIntensity: 1.35,
+      roughness: 0.16,
+    }),
+  );
+  const dizzyGroup = new THREE.Group();
+  const makeCrossEye = (cx: number) => {
+    const g = new THREE.Group();
+    const s1 = new THREE.LineCurve3(
+      new THREE.Vector3(-0.032, -0.032, 0),
+      new THREE.Vector3(0.032, 0.032, 0),
+    );
+    const s2 = new THREE.LineCurve3(
+      new THREE.Vector3(-0.032, 0.032, 0),
+      new THREE.Vector3(0.032, -0.032, 0),
+    );
+    g.add(
+      new THREE.Mesh(
+        track(new THREE.TubeGeometry(s1, 6, 0.013, 8, false)),
+        dizzyGoldMat,
+      ),
+      new THREE.Mesh(
+        track(new THREE.TubeGeometry(s2, 6, 0.013, 8, false)),
+        dizzyGoldMat,
+      ),
+    );
+    g.position.set(cx, eyeY + 0.005, eyeZ + 0.006);
+    return g;
+  };
+  const dizzyMouth = new THREE.Mesh(
+    track(new THREE.TorusGeometry(0.032, 0.011, 10, 20)),
+    dizzyGoldMat,
+  );
+  dizzyMouth.position.set(0, 0.186, evalFrontSurfaceZ(0, 0.186) + 0.028);
+  dizzyGroup.add(makeCrossEye(-eyeX), makeCrossEye(eyeX), dizzyMouth);
+  dizzyGroup.visible = false;
+  bodyPivot.add(dizzyGroup);
+
+  const dizzyStarsPivot = new THREE.Group();
+  dizzyStarsPivot.position.set(0, 0.96, 0);
+  const dizzyStarGeo = track(createSparkStarGeometry(THREE, 0.16));
+  const dStarL = new THREE.Mesh(dizzyStarGeo, dizzyGoldMat);
+  dStarL.position.set(-0.34, 0.04, 0);
+  const dStarR = new THREE.Mesh(dizzyStarGeo, dizzyGoldMat);
+  dStarR.position.set(0.34, -0.04, 0);
+  dizzyStarsPivot.add(dStarL, dStarR);
+  dizzyStarsPivot.visible = false;
+  bodyPivot.add(dizzyStarsPivot);
+
   // 3. Curved Front "AUREVÉ" Badge & Neon Power Bar
   const badgeGeo = track(createChestBadgeGeometry(THREE));
   const badgeMesh = new THREE.Mesh(badgeGeo, badgeMat);
@@ -705,7 +817,7 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
   legPivotR.add(hipR, legMeshR, thrustR);
   bodyPivot.add(legPivotR);
 
-  // 6. Top Head Bobbing Antenna + Glowing Orb
+  // 6. Top Head Bobbing Antenna + Glowing Orb + Invisible Grab Collider
   const antennaPivot = new THREE.Group();
   antennaPivot.position.set(0, 0.76, -0.02);
   const stemGeo = track(new THREE.CylinderGeometry(0.018, 0.028, 0.17, 14));
@@ -720,9 +832,21 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
       roughness: 0.12,
     }),
   );
-  const orbMesh = new THREE.Mesh(orbGeo, antennaOrbMat);
-  orbMesh.position.set(0, 0.18, 0);
-  antennaPivot.add(stemMesh, orbMesh);
+  const antennaOrbMesh = new THREE.Mesh(orbGeo, antennaOrbMat);
+  antennaOrbMesh.position.set(0, 0.18, 0);
+
+  const antHitGeo = track(new THREE.SphereGeometry(0.26, 14, 12));
+  const antHitMat = track(
+    new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    }),
+  );
+  const antennaHitMesh = new THREE.Mesh(antHitGeo, antHitMat);
+  antennaHitMesh.position.set(0, 0.17, 0);
+
+  antennaPivot.add(stemMesh, antennaOrbMesh, antennaHitMesh);
   bodyPivot.add(antennaPivot);
 
   // 7. Rear Booster Rocket Backpack + Hit Collider + Radial Charge Ring + Fire Plumes
@@ -1161,6 +1285,34 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
     }
   };
 
+  const colorPainRed = new THREE.Color(0xff295d);
+  const colorHoverPink = new THREE.Color(0xff52b1);
+
+  const setAntennaVisual = (
+    hovered: boolean,
+    grabbed: boolean,
+    elapsed: number,
+  ) => {
+    if (grabbed) {
+      const stretchY = 1.46 + Math.sin(elapsed * 26) * 0.06;
+      antennaPivot.scale.set(0.86, stretchY, 0.86);
+      antennaOrbMesh.scale.setScalar(1.28);
+      antennaOrbMat.color.copy(colorPainRed);
+      antennaOrbMat.emissive.copy(colorPainRed);
+      antennaOrbMat.emissiveIntensity = 1.65 + Math.sin(elapsed * 28) * 0.45;
+    } else if (hovered) {
+      antennaPivot.scale.setScalar(1);
+      antennaOrbMesh.scale.setScalar(1.26 + Math.sin(elapsed * 10) * 0.08);
+      antennaOrbMat.color.copy(colorHoverPink);
+      antennaOrbMat.emissive.copy(colorHoverPink);
+      antennaOrbMat.emissiveIntensity = 1.75;
+    } else {
+      antennaPivot.scale.setScalar(1);
+      antennaOrbMesh.scale.setScalar(1);
+      antennaOrbMat.emissiveIntensity = 1.2;
+    }
+  };
+
   const dispose = () => {
     for (const d of disposables) {
       d.dispose();
@@ -1179,6 +1331,10 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
     loveEyeR,
     naughtyGroup,
     tonguePivot,
+    painGroup,
+    painSweat,
+    dizzyGroup,
+    dizzyStarsPivot,
     blushDotsGroup,
     armPivotL,
     armPivotR,
@@ -1201,6 +1357,8 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
     nozzleTipR,
     flameLight,
     antennaPivot,
+    antennaHitMesh,
+    antennaOrbMesh,
     antennaOrbMat,
     shadowDisc,
     particlesGroup,
@@ -1209,6 +1367,7 @@ export function buildAureveBot3DRig(THREE: ThreeModule): AureveBot3DRig {
     spawnExhaustAtWorld,
     setChargeVisuals,
     setFlamePower,
+    setAntennaVisual,
     updateParticles,
     dispose,
   };

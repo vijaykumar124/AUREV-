@@ -439,9 +439,9 @@ body:has(.myshaky-home) > main {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 470px;
-  height: 470px;
-  border-radius: 50%;
+  width: 480px;
+  height: 530px;
+  border-radius: 46%;
   pointer-events: auto;
   touch-action: pan-y;
   cursor: grab;
@@ -453,8 +453,10 @@ body:has(.myshaky-home) > main {
   cursor: grabbing;
 }
 
-.muse-3d-hit-proxy.is-bag-target {
-  cursor: pointer;
+.muse-3d-hit-proxy.is-bag-target,
+.muse-3d-hit-proxy.is-antenna-target {
+  cursor: grab;
+  touch-action: none;
 }
 
 .muse-3d-floor-aura {
@@ -507,6 +509,21 @@ body:has(.myshaky-home) > main {
   background: rgba(34, 18, 6, 0.72);
   color: #ffe270;
   transform: translateX(-50%) scale(1.05);
+}
+
+.muse-3d-badge.is-antenna-hover {
+  opacity: 1;
+  border-color: #ff52b1;
+  background: rgba(42, 8, 28, 0.74);
+  color: #ffc2e6;
+}
+
+.muse-3d-badge.is-pain-active {
+  opacity: 1;
+  border-color: #ff295d;
+  background: rgba(48, 6, 18, 0.84);
+  color: #ffd1dc;
+  box-shadow: 0 0 24px rgba(255, 41, 93, 0.45);
 }
 
 .muse-3d-badge.is-rocket-active {
@@ -1194,8 +1211,8 @@ body:has(.myshaky-home) > main {
 
 @media (max-width: 768px) {
   .muse-3d-hit-proxy {
-    width: 340px;
-    height: 340px;
+    width: 350px;
+    height: 390px;
   }
   .muse-3d-badge {
     top: calc(50% - 195px);
@@ -1210,8 +1227,8 @@ body:has(.myshaky-home) > main {
 
 @media (max-width: 480px) {
   .muse-3d-hit-proxy {
-    width: 260px;
-    height: 260px;
+    width: 270px;
+    height: 310px;
   }
   .muse-3d-badge {
     top: calc(50% - 155px);
