@@ -7,7 +7,13 @@ import {
 } from '~/lib/aureveBot3d';
 
 type RocketPhase = 'idle' | 'charging' | 'flying' | 'landing';
-type GrabPhase = 'none' | 'grabbed' | 'falling' | 'crashed' | 'walking';
+type GrabPhase =
+  | 'none'
+  | 'grabbed'
+  | 'falling'
+  | 'crashed'
+  | 'walking'
+  | 'teasing';
 type HitTarget = 'antenna' | 'bag' | 'body' | 'none';
 
 interface HudSnapshot {
@@ -144,6 +150,7 @@ export function Mascot3DCanvas({
     crashImpact: 1,
     painBurstTimer: 0,
     walkYaw: 0,
+    teaseTime: 0,
   });
 
   const hitClassifyRef = useRef<(clientX: number, clientY: number) => HitTarget>(
@@ -454,7 +461,9 @@ export function Mascot3DCanvas({
           // Hover hit-target detection (bag vs top antenna orb)
           if (
             anim.rocketPhase === 'idle' &&
-            (anim.grabPhase === 'none' || anim.grabPhase === 'walking') &&
+            (anim.grabPhase === 'none' ||
+              anim.grabPhase === 'walking' ||
+              anim.grabPhase === 'teasing') &&
             !anim.dragging
           ) {
             anim.hoverTarget = classifyHit(anim.rawClientX, anim.rawClientY);
@@ -551,6 +560,7 @@ export function Mascot3DCanvas({
           const isGrabPain =
             anim.grabPhase === 'grabbed' || anim.grabPhase === 'falling';
           const isCrashDizzy = anim.grabPhase === 'crashed';
+          const isTeaseNaughty = anim.grabPhase === 'teasing';
           const isRocketActive =
             anim.rocketPhase === 'charging' || anim.rocketPhase === 'flying';
 
@@ -558,11 +568,30 @@ export function Mascot3DCanvas({
           rig.dizzyGroup.visible = isCrashDizzy;
           rig.dizzyStarsPivot.visible = isCrashDizzy;
           rig.danceEyesGroup.visible =
-            !isGrabPain && !isCrashDizzy && (isRocketActive || activeMood === 'dance');
+            !isGrabPain &&
+            !isCrashDizzy &&
+            !isTeaseNaughty &&
+            (isRocketActive || activeMood === 'dance');
           rig.loveEyesGroup.visible =
-            !isGrabPain && !isCrashDizzy && !isRocketActive && activeMood === 'love';
+            !isGrabPain &&
+            !isCrashDizzy &&
+            !isTeaseNaughty &&
+            !isRocketActive &&
+            activeMood === 'love';
           rig.naughtyGroup.visible =
-            !isGrabPain && !isCrashDizzy && !isRocketActive && activeMood === 'naughty';
+            isTeaseNaughty ||
+            (!isGrabPain &&
+              !isCrashDizzy &&
+              !isRocketActive &&
+              activeMood === 'naughty');
+
+          if (isTeaseNaughty) {
+            rig.tonguePivot.scale.setScalar(1.32);
+            rig.tonguePivot.rotation.z = Math.sin(elapsed * 26) * 0.45;
+            rig.tonguePivot.rotation.x = 0.22 + Math.sin(elapsed * 14) * 0.14;
+          } else {
+            rig.tonguePivot.scale.setScalar(1);
+          }
 
           if (isGrabPain) {
             // Animate sliding sweat droplet on pained cheek
@@ -652,6 +681,11 @@ export function Mascot3DCanvas({
           let armZR = 0.14;
           let armXL = 0;
           let armXR = 0;
+          let armYL = 0;
+          let armYR = 0;
+          let shoulderX = 0.62;
+          let shoulderY = -0.02;
+          let shoulderZ = 0.02;
           let legXL = 0;
           let legXR = 0;
           let legZL = -0.02;
@@ -805,10 +839,10 @@ export function Mascot3DCanvas({
               anim.restingX = 0;
               anim.botX = 0;
               anim.walkYaw = 0;
-              anim.grabPhase = 'none';
-              anim.jumpTimer = 0.45;
-              anim.jumpStrength = 0.22;
-              rig.spawnBurst('spark', 5);
+              anim.grabPhase = 'teasing';
+              anim.teaseTime = 0;
+              rig.spawnBurst('heart', 4);
+              rig.spawnBurst('star', 4);
             } else {
               const stepDist = Math.min(absDist, 0.95 * dt);
               anim.restingX += walkDir * stepDist;
@@ -840,6 +874,46 @@ export function Mascot3DCanvas({
             rig.bodyPivot.quaternion.setFromEuler(idleEuler);
             rig.bodyPivot.position.set(0, posY, 0);
             rig.bodyPivot.scale.setScalar(1);
+          } else if (anim.grabPhase === 'teasing') {
+            // Reached home -> puts both hands up on head, sticks tongue out (:P), and jumps teasingly!
+            anim.teaseTime += dt;
+            const p = clamp(anim.teaseTime / 2.4, 0, 1);
+            const poseBlend = Math.min(
+              smoothstep(0, 0.15, p),
+              smoothstep(1.0, 0.85, p),
+            );
+
+            shoulderX = THREE.MathUtils.lerp(0.62, 0.56, poseBlend);
+            shoulderY = THREE.MathUtils.lerp(-0.02, 0.34, poseBlend);
+            shoulderZ = THREE.MathUtils.lerp(0.02, 0.06, poseBlend);
+            armXL = 0.18 * poseBlend;
+            armXR = 0.18 * poseBlend;
+            armYL = 2.9 * poseBlend;
+            armYR = -2.9 * poseBlend;
+            armZL =
+              -2.45 * poseBlend + Math.sin(elapsed * 18) * 0.14 * poseBlend;
+            armZR =
+              2.45 * poseBlend - Math.cos(elapsed * 18) * 0.14 * poseBlend;
+
+            const hop = Math.abs(Math.sin(elapsed * 13.5));
+            posY = hop * 0.42;
+            scaleY = 0.93 + hop * 0.14;
+            scaleXZ = 1.04 - hop * 0.06;
+            tiltZ = Math.sin(elapsed * 7.5) * 0.15;
+            legXL = hop * 0.45;
+            legXR = hop * 0.45;
+            antennaZ = Math.sin(elapsed * 16) * 0.24;
+
+            rig.root.position.set(0, 0, 0);
+            idleEuler.set(0, currentScrollYaw + anim.dragYaw, tiltZ);
+            rig.bodyPivot.quaternion.setFromEuler(idleEuler);
+            rig.bodyPivot.position.set(0, posY, 0);
+            rig.bodyPivot.scale.set(scaleXZ, scaleY, scaleXZ);
+
+            if (p >= 1) {
+              anim.grabPhase = 'none';
+              anim.teaseTime = 0;
+            }
           } else if (anim.rocketPhase === 'charging') {
             wasLanding = false;
             anim.chargeAmount = clamp(anim.chargeAmount + dt / 1.35, 0, 1);
@@ -1105,8 +1179,10 @@ export function Mascot3DCanvas({
             rig.bodyPivot.scale.set(scaleXZ, scaleY, scaleXZ);
           }
 
-          rig.armPivotL.rotation.set(armXL, 0, armZL);
-          rig.armPivotR.rotation.set(armXR, 0, armZR);
+          rig.armPivotL.position.set(-shoulderX, shoulderY, shoulderZ);
+          rig.armPivotR.position.set(shoulderX, shoulderY, shoulderZ);
+          rig.armPivotL.rotation.set(armXL, armYL, armZL);
+          rig.armPivotR.rotation.set(armXR, armYR, armZR);
           rig.legPivotL.rotation.set(legXL, 0, legZL);
           rig.legPivotR.rotation.set(legXR, 0, legZR);
           rig.antennaPivot.rotation.set(antennaX, 0, antennaZ);
@@ -1403,7 +1479,9 @@ export function Mascot3DCanvas({
           ? '💫 SPLAT! *DIZZY ON GROUND*'
           : hud.grabPhase === 'walking'
             ? '🚶 WALKING BACK HOME...'
-            : hud.rocketPhase === 'charging'
+            : hud.grabPhase === 'teasing'
+              ? '😜 BLEEEH! CATCH ME IF U CAN!'
+              : hud.rocketPhase === 'charging'
               ? `⚡ CHARGING ROCKET ${hud.pct}% · RELEASE!`
               : hud.rocketPhase === 'flying'
                 ? hud.pct <= 20
@@ -1418,7 +1496,9 @@ export function Mascot3DCanvas({
   const badgeStateClass =
     hud.grabPhase === 'grabbed' || hud.grabPhase === 'falling'
       ? 'is-pain-active'
-      : hud.grabPhase === 'crashed' || hud.hoverTarget === 'bag'
+      : hud.grabPhase === 'teasing' ||
+          hud.grabPhase === 'crashed' ||
+          hud.hoverTarget === 'bag'
         ? 'is-bag-hover'
         : hud.grabPhase === 'walking' || hud.hoverTarget === 'antenna'
           ? 'is-antenna-hover'
